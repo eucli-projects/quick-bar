@@ -1,0 +1,28 @@
+> 归属：[文档总索引](README.md)
+
+# 开发、构建与测试
+
+本应用采用纯 Tauri v2（Rust）+ React/Vite（pnpm）架构，无独立 sidecar。完整脚本清单以 `package.json` 为准，应用声明以 `fw-app.json` 为准。
+
+如需自定义输出目录或多实例并行调试，先看 [dev/README.md](../dev/README.md) 与 [launch/README.md](../launch/README.md)。
+
+## 常用开发与构建入口
+
+```powershell
+pnpm run tauri:dev           # 开发启动（前端端口按 launch/launch.local.json 对齐）
+pnpm run build:ui            # vite + resources
+pnpm run build:app:dev       # 装配开发态程序目录
+pnpm run build:app           # 装配正式态程序目录
+pnpm run apps:version:check  # 校验版本号一致性
+```
+
+## 自动化验证
+
+```powershell
+cargo test --manifest-path src-tauri/Cargo.toml
+pnpm exec tsc --noEmit
+pnpm test
+```
+
+<!-- edm-dep: package.json @ 7edecc785e71 -->
+<!-- edm-dep: fw-app.json @ 39405ecb91f9 -->
