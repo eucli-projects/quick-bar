@@ -1,5 +1,5 @@
 mod host_capability;
-mod registry;
+pub(crate) mod registry;
 #[path = "selection_observer.rs"]
 pub(crate) mod selection_observer;
 
@@ -7,12 +7,14 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tauri::Manager;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{
     data_dir,
     selection_capture::SelectionCapture,
     toolbar_display::{ToolbarDisplayMode, ToolbarDisplayModeState},
+    toolbar_window::ToolbarState,
 };
 
 const DATA_SCHEMA_VERSION: u32 = 1;
@@ -91,6 +93,47 @@ struct ToolbarButtonLazySelectResult {
     config_fields: Value,
 }
 
+pub(crate) enum ToolbarButtonClickOutcome {
+    DirectResult {
+        title: String,
+        text: String,
+    },
+    LazySelect {
+        title: String,
+        app: Value,
+        app_id: String,
+        capability_id: String,
+        config_fields: Value,
+    },
+}
+
+impl ToolbarButtonClickOutcome {
+    fn into_value(self, button_id: &str) -> Result<Value, String> {
+        match self {
+            Self::DirectResult { title, text } => to_value(ToolbarButtonDirectResult {
+                kind: "directResult",
+                title,
+                text,
+            }),
+            Self::LazySelect {
+                title,
+                app,
+                app_id,
+                capability_id,
+                config_fields,
+            } => to_value(ToolbarButtonLazySelectResult {
+                kind: "lazySelect",
+                title,
+                button_id: button_id.to_string(),
+                app,
+                app_id,
+                capability_id,
+                config_fields,
+            }),
+        }
+    }
+}
+
 pub(crate) enum ToolbarRuntimeCommand {
     None,
     Show(SelectionCapture),
@@ -124,16 +167,31 @@ impl QuickBarBackendState {
         match method {
             "quickBar.health" => to_value(health(app)?),
             "quickBar.registry.list" => to_value(self.with_registry_lock(|| registry::list(app))?),
-            "quickBar.registry.add" => to_value(self.with_registry_lock(|| registry::add(app, params))?),
+            "quickBar.registry.add" => {
+                let button = self.with_registry_lock(|| registry::add(app, params))?;
+                refresh_toolbar_buttons(app)?;
+                to_value(button)
+            }
             "quickBar.registry.remove" => {
                 self.with_registry_lock(|| registry::remove(app, params))?;
+                refresh_toolbar_buttons(app)?;
                 Ok(json!({ "ok": true }))
             }
-            "quickBar.registry.update" => to_value(self.with_registry_lock(|| registry::update(app, params))?),
+            "quickBar.registry.update" => {
+                let button = self.with_registry_lock(|| registry::update(app, params))?;
+                refresh_toolbar_buttons(app)?;
+                to_value(button)
+            }
             "quickBar.capability.list" => host_capability::list(params).await,
             "quickBar.capability.invoke" => host_capability::invoke(params).await,
             "quickBar.capability.options" => host_capability::query_options(params).await,
-            "quickBar.toolbar.buttonClick" => self.handle_toolbar_button_click(app, params).await,
+            "quickBar.toolbar.buttonClick" => {
+                let input: ToolbarButtonClickParams = decode_params(params)?;
+                let outcome = self
+                    .handle_toolbar_button_click(app, &input.button_id, &input.selected_text)
+                    .await?;
+                outcome.into_value(input.button_id.trim())
+            }
             other => Err(format!("未知 Quick Bar 后台方法: {other}")),
         }
     }
@@ -146,14 +204,14 @@ impl QuickBarBackendState {
         run()
     }
 
-    async fn handle_toolbar_button_click(
+    pub(crate) async fn handle_toolbar_button_click(
         &self,
         app: &tauri::AppHandle,
-        params: Value,
-    ) -> Result<Value, String> {
-        let input: ToolbarButtonClickParams = decode_params(params)?;
-        let button_id = input.button_id.trim();
-        let selected_text = input.selected_text.trim();
+        button_id: &str,
+        selected_text: &str,
+    ) -> Result<ToolbarButtonClickOutcome, String> {
+        let button_id = button_id.trim();
+        let selected_text = selected_text.trim();
         if button_id.is_empty() {
             return Err("Quick Bar 按钮编号不能为空".to_string());
         }
@@ -166,10 +224,8 @@ impl QuickBarBackendState {
             if !config_fields.as_array().is_some_and(|fields| !fields.is_empty()) {
                 return Err("临时选择按钮缺少配置项".to_string());
             }
-            return to_value(ToolbarButtonLazySelectResult {
-                kind: "lazySelect",
+            return Ok(ToolbarButtonClickOutcome::LazySelect {
                 title: button.title,
-                button_id: button.id,
                 app: button.app,
                 app_id: button.app_id,
                 capability_id: button.capability_id,
@@ -177,12 +233,16 @@ impl QuickBarBackendState {
             });
         }
         let response = host_capability::invoke_for_button(&button, selected_text).await?;
-        to_value(ToolbarButtonDirectResult {
-            kind: "directResult",
+        Ok(ToolbarButtonClickOutcome::DirectResult {
             title: button.title,
             text: extract_response_text(response)?,
         })
     }
+}
+
+fn refresh_toolbar_buttons(app: &tauri::AppHandle) -> Result<(), String> {
+    let state = app.state::<Arc<ToolbarState>>();
+    crate::toolbar_window::refresh_cached_buttons(app, state.inner())
 }
 
 pub(crate) fn ensure_ready(app: &tauri::AppHandle) -> Result<(), String> {
@@ -336,5 +396,56 @@ mod tests {
     fn rejects_empty_response_text() {
         let error = extract_response_text(json!({ "text": " " })).unwrap_err();
         assert!(error.contains("text 文本为空"));
+    }
+
+    #[test]
+    fn escape_key_hides_toolbar_when_context_active() {
+        let facts = ToolbarRuntimeFacts {
+            has_active_context: true,
+            pointer_inside_toolbar: false,
+        };
+        let command = handle_toolbar_external_action(
+            facts,
+            ToolbarExternalAction::KeyDown {
+                vk_code: 0x1B,
+                sys: false,
+            },
+        );
+        assert!(matches!(command, ToolbarRuntimeCommand::Hide));
+    }
+
+    #[test]
+    fn modifier_key_keeps_toolbar_open() {
+        let facts = ToolbarRuntimeFacts {
+            has_active_context: true,
+            pointer_inside_toolbar: false,
+        };
+        let command = handle_toolbar_external_action(
+            facts,
+            ToolbarExternalAction::KeyDown {
+                vk_code: 0x11,
+                sys: false,
+            },
+        );
+        assert!(matches!(command, ToolbarRuntimeCommand::None));
+    }
+
+    #[test]
+    fn lazy_select_outcome_preserves_wire_shape() {
+        let value = ToolbarButtonClickOutcome::LazySelect {
+            title: "翻译".to_string(),
+            app: json!({ "id": "app" }),
+            app_id: "app".to_string(),
+            capability_id: "translate".to_string(),
+            config_fields: json!([{ "id": "language" }]),
+        }
+        .into_value("btn-1")
+        .unwrap();
+        assert_eq!(value["kind"], "lazySelect");
+        assert_eq!(value["title"], "翻译");
+        assert_eq!(value["buttonId"], "btn-1");
+        assert_eq!(value["appId"], "app");
+        assert_eq!(value["capabilityId"], "translate");
+        assert_eq!(value["configFields"][0]["id"], "language");
     }
 }

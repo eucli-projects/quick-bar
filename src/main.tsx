@@ -8,7 +8,6 @@ import { QuickBarTopbar, type QuickBarPage } from './QuickBarTopbar'
 import { SettingsPage, type SettingsTab } from './SettingsPage'
 import { CapabilityBrowser } from './CapabilityBrowser'
 import { ButtonManagerPage } from './ButtonManagerPage'
-import { ToolbarApp } from './ToolbarApp'
 import { ResultPopupApp } from './ResultPopupApp'
 import type {
   DataDirStatus,
@@ -26,7 +25,7 @@ import './styles.css'
 
 const appWindow = getCurrentWindow()
 const view = new URLSearchParams(window.location.search).get('view')
-document.body.dataset.quickbarView = view === 'toolbar' ? 'toolbar' : view === 'result' ? 'result' : 'main'
+document.body.dataset.quickbarView = view === 'result' ? 'result' : 'main'
 
 function errorMessage(error: unknown, fallback: string): string {
   return String((error as { message?: string })?.message || error || fallback)
@@ -282,5 +281,5 @@ function App() {
 
 const host = document.getElementById('app')
 if (host) {
-  createRoot(host).render(view === 'toolbar' ? <ToolbarApp /> : view === 'result' ? <ResultPopupApp /> : <App />)
+  createRoot(host).render(view === 'result' ? <ResultPopupApp /> : <App />)
 }
