@@ -18,10 +18,6 @@
         {
           "from": "src-tauri/target/resources/assets",
           "to": "assets"
-        },
-        {
-          "from": "src-tauri/target/resources/selection-runtime",
-          "to": "selection-runtime"
         }
       ]
     },
@@ -41,10 +37,6 @@
         {
           "from": "src-tauri/target/resources/assets",
           "to": "assets"
-        },
-        {
-          "from": "src-tauri/target/resources/selection-runtime",
-          "to": "selection-runtime"
         }
       ]
     }
