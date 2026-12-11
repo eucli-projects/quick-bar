@@ -376,6 +376,16 @@ LRESULT CALLBACK InvisibleEditWindowProc(HWND hwnd, UINT message, WPARAM wParam,
                 return result;
         }
     }
+    if (message == WM_NCDESTROY)
+    {
+        // Take the original procedure and drop the property before forwarding
+        // so no subclass state survives the window's destruction.
+        const WNDPROC previous =
+            reinterpret_cast<WNDPROC>(RemovePropW(hwnd, kInvisibleTestOldEditProcProperty));
+        if (previous)
+            return CallWindowProcW(previous, hwnd, message, wParam, lParam);
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
     const WNDPROC previous = reinterpret_cast<WNDPROC>(GetPropW(hwnd, kInvisibleTestOldEditProcProperty));
     if (previous)
         return CallWindowProcW(previous, hwnd, message, wParam, lParam);

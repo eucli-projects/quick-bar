@@ -1302,19 +1302,20 @@ mod imp {
             controller.set_test_invisible(true);
             let hwnd = hwnd_of(&controller);
             let (primary_area, _) = layout::monitor_work_area_and_scale(0, 0);
-            // 负坐标锚点用于覆盖位于主屏左侧的副屏坐标，右下角锚点用于
-            // 覆盖工作区边缘的翻转与夹取。
-            let negative_anchor = (
-                primary_area.left - 400,
-                primary_area.top + primary_area.height() / 2,
-            );
+            // 负坐标锚点用于覆盖位于主屏左侧的副屏坐标，并分别落在该工作区
+            // 上沿与上沿之外的负值区域；右下角锚点覆盖边缘翻转与夹取。
+            let negative_x = primary_area.left - 400;
+            let (negative_area, _) =
+                layout::monitor_work_area_and_scale(negative_x, primary_area.top);
+            let negative_top_anchor = (negative_x, negative_area.top);
+            let negative_above_top_anchor = (negative_x, negative_area.top - 400);
             let edge_anchor = (primary_area.right - 1, primary_area.bottom - 1);
 
             for round in 0..20 {
-                let (anchor_x, anchor_y) = if round % 2 == 0 {
-                    negative_anchor
-                } else {
-                    edge_anchor
+                let (anchor_x, anchor_y) = match round % 4 {
+                    0 => negative_top_anchor,
+                    2 => negative_above_top_anchor,
+                    _ => edge_anchor,
                 };
                 for count in [0usize, 1, 3, 12] {
                     let bounds = show_and_expect_visible(
