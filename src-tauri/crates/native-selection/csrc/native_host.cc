@@ -22,6 +22,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cwchar>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -34,6 +35,21 @@
 #include "core/types.h"
 #include "lib/utils.h"
 #include "native_worker.h"
+
+bool IsQuickBarToolbarWindowClass(const wchar_t *className)
+{
+    return className && wcscmp(className, kQuickBarToolbarWindowClassName) == 0;
+}
+
+bool IsQuickBarToolbarWindow(HWND hwnd)
+{
+    if (!hwnd || !IsWindow(hwnd))
+        return false;
+    wchar_t className[64] = {0};
+    const int length =
+        GetClassNameW(hwnd, className, static_cast<int>(sizeof(className) / sizeof(className[0])));
+    return length > 0 && IsQuickBarToolbarWindowClass(className);
+}
 
 namespace
 {
@@ -285,6 +301,10 @@ void EnqueueAutomaticSelection(DispatcherState &state, HWND hwnd, SelectionDetec
 {
     if (!hwnd || !state.worker)
         return;
+    // Defense in depth: Quick Bar's own native toolbar is never a selection
+    // source, even if it somehow became the foreground window.
+    if (IsQuickBarToolbarWindow(hwnd))
+        return;
 
     // Preserve the original one-retrieval-at-a-time behavior. New low-level
     // hook events remain suppressed while this gate is set.
@@ -426,6 +446,11 @@ void ProcessMouseEvent(DispatcherState &state, const MouseEventContext &event)
 
             if (shouldDetectSelection)
             {
+                // Clicking Quick Bar's own toolbar must never trigger automatic
+                // retrieval: the 8px drag slop and double-click detector would
+                // otherwise treat toolbar button presses as text gestures.
+                if (IsQuickBarToolbarWindow(event.windowHandler))
+                    break;
                 HWND hwnd = GetForegroundWindow();
                 if (hwnd)
                     EnqueueAutomaticSelection(state, hwnd, detectionType);
@@ -1429,4 +1454,19 @@ bool NativeHost::ReinstallHooks(std::string &error)
         return false;
     }
     return true;
+}
+
+HWND NativeHost::GetHookWindowForTest() const
+{
+    return impl_->hookState ? impl_->hookState->hwnd : nullptr;
+}
+
+bool NativeHost::PostHookWindowMessageForTest(UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (!impl_->running.load(std::memory_order_acquire) || !impl_->hookState)
+        return false;
+    HWND hwnd = impl_->hookState->hwnd;
+    if (!hwnd)
+        return false;
+    return PostMessageW(hwnd, message, wParam, lParam) != 0;
 }

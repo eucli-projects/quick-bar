@@ -150,6 +150,62 @@ void qb_sel_selection_info_clear(QbSelectionInfo *info);
  */
 int32_t qb_sel_test_peek_event_roundtrip(void);
 
+/**
+ * @brief Test helper: UTF-16 name of the ClipboardPeek named event so tests
+ * can verify it matches the clipboard-history listener's expectation.
+ */
+const uint16_t *qb_sel_test_clipboard_peek_event_name(void);
+
+/**
+ * @brief Test helper: Quick Bar native toolbar window class name (UTF-16).
+ * @warning Must match `WINDOW_CLASS_NAME` in native-toolbar/src/window.rs.
+ */
+const uint16_t *qb_sel_test_self_toolbar_class_name(void);
+
+/** @brief Test helper: class-name filter used to skip self-triggered retrieval. */
+int32_t qb_sel_test_is_self_toolbar_class(const uint16_t *class_name);
+
+/**
+ * @brief Test helper: hidden hook window handle of a running engine, or 0.
+ */
+intptr_t qb_sel_test_engine_hook_window(QbSelectionEngine *engine);
+
+/**
+ * @brief Test helper: post a message to the hidden hook window (for example
+ * WM_POWERBROADCAST or WM_WTSSESSION_CHANGE). @return 1 on success.
+ */
+int32_t qb_sel_test_engine_post_hook_message(QbSelectionEngine *engine, uint32_t message,
+                                             uintptr_t wparam, intptr_t lparam);
+
+/**
+ * @brief Test helper: create an off-screen, fully transparent top-level window
+ * with a child Win32 EDIT control.
+ * @return The EDIT control HWND, or 0 on failure. Destroy with
+ * qb_sel_test_destroy_invisible_edit_window().
+ */
+intptr_t qb_sel_test_create_invisible_edit_window(void);
+
+/** @brief Test helper: destroy the host window created above. @return 1 on success. */
+int32_t qb_sel_test_destroy_invisible_edit_window(intptr_t edit_hwnd);
+
+/** @brief Test helper: set the EDIT control text (UTF-16). @return 1 on success. */
+int32_t qb_sel_test_set_edit_text(intptr_t edit_hwnd, const uint16_t *text);
+
+/**
+ * @brief Test helper: select the half-open UTF-16 range [start, end) in the
+ * EDIT control through EM_SETSEL. @return 1 on success.
+ */
+int32_t qb_sel_test_set_edit_selection(intptr_t edit_hwnd, uint32_t start, uint32_t end);
+
+/**
+ * @brief Test helper: read a real window's selection with the production
+ * SelectionEngine pipeline and clipboard fallback disabled, inside a temporary
+ * MTA COM apartment.
+ * @return 1 when text was found (out_info filled), 0 when not found, -1 on error.
+ */
+int32_t qb_sel_test_read_window_selection(intptr_t hwnd, QbSelectionInfo *out_info,
+                                          char **error_message);
+
 #ifdef __cplusplus
 }
 #endif

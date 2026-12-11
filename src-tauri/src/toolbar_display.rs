@@ -57,6 +57,20 @@ impl Default for ToolbarDisplayModeState {
     }
 }
 
+#[cfg(test)]
+impl ToolbarDisplayModeState {
+    /// Test-only constructor so invisible end-to-end tests can exercise both
+    /// display modes without an app handle or on-disk configuration.
+    pub(crate) fn for_test(mode: ToolbarDisplayMode) -> Self {
+        Self {
+            status: Mutex::new(ToolbarDisplayModeStatus {
+                mode: mode.as_str().to_string(),
+                error: None,
+            }),
+        }
+    }
+}
+
 impl ToolbarDisplayModeState {
     fn set_status(&self, status: ToolbarDisplayModeStatus) -> Result<(), String> {
         let mut guard = self
