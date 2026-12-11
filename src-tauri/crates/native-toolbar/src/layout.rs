@@ -187,6 +187,9 @@ pub fn place_window(
             let above_y = origin_anchor_y - window_height - margin;
             y = above_y.clamp(work_area.top, max_y);
         }
+        // Anchors on (or above) the work-area top edge compute a negative
+        // origin; keep the window fully inside the work area.
+        y = y.max(work_area.top);
     }
 
     (x, y)
@@ -422,6 +425,40 @@ mod tests {
         let (x, y) = place_window(120, 90, &geometry, work_area);
         assert_eq!(x, 50);
         assert_eq!(y, 60);
+    }
+
+    #[test]
+    fn anchor_at_work_area_top_is_clamped_inside() {
+        let geometry = layout(3, 1.0);
+        let work_area = WorkArea::new(0, 0, 1920, 1040);
+        // origin y = 0 - 12 + 10 = -2, which must not stay above the work area.
+        let (x, y) = place_window(400, 0, &geometry, work_area);
+        assert_eq!(x, 398);
+        assert_eq!(y, work_area.top);
+        assert!(y + geometry.window_height as i32 <= work_area.bottom);
+    }
+
+    #[test]
+    fn anchor_above_work_area_top_is_clamped_inside() {
+        let geometry = layout(3, 1.0);
+        let work_area = WorkArea::new(0, 0, 1920, 1040);
+        let (_, y) = place_window(400, -120, &geometry, work_area);
+        assert_eq!(y, work_area.top);
+    }
+
+    #[test]
+    fn negative_secondary_monitor_anchor_at_or_above_top_is_clamped_inside() {
+        let geometry = layout(3, 2.0);
+        let work_area = WorkArea::new(-1920, -200, 0, 840);
+        for anchor_y in [work_area.top, work_area.top - 200] {
+            let (x, y) = place_window(-20, anchor_y, &geometry, work_area);
+            assert_eq!(x, -368);
+            assert_eq!(
+                y, work_area.top,
+                "anchor_y={anchor_y} 必须夹取到负坐标副屏工作区上沿"
+            );
+            assert!(y + geometry.window_height as i32 <= work_area.bottom);
+        }
     }
 
     #[test]

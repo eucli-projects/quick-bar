@@ -34,6 +34,47 @@ impl SelectionSignature {
     }
 }
 
+/// Resolves the shortcut-triggered capture with the three-level anchor
+/// fallback: UIA selection coordinates, then the latest observed selection,
+/// then the current cursor position. Empty text never produces a capture.
+pub(crate) fn resolve_shortcut_capture(
+    info: &RawSelectionInfo,
+    latest_evidence: Option<SelectionCapture>,
+    cursor_pos: Option<native_selection::ScreenPoint>,
+) -> Option<SelectionCapture> {
+    let text = info.text.trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    let point = compute_anchor_point(info)
+        .or_else(|| {
+            latest_evidence.map(|capture| native_selection::ScreenPoint {
+                x: capture.anchor_x,
+                y: capture.anchor_y,
+            })
+        })
+        .or(cursor_pos)?;
+    Some(SelectionCapture {
+        text,
+        anchor_x: point.x,
+        anchor_y: point.y,
+    })
+}
+
+/// Native events that invalidate the deduplication signature: an empty
+/// selection and any external mouse or keyboard activity.
+fn clears_last_signature(event: &NativeSelectionEvent) -> bool {
+    match event {
+        NativeSelectionEvent::SelectionMissed { reason, .. } => reason == "empty-selection",
+        NativeSelectionEvent::MouseDown { .. }
+        | NativeSelectionEvent::MouseWheel
+        | NativeSelectionEvent::KeyDown { .. } => true,
+        NativeSelectionEvent::Selection(_)
+        | NativeSelectionEvent::Status(_)
+        | NativeSelectionEvent::Error(_) => false,
+    }
+}
+
 pub(crate) struct SelectionObserverState {
     engine: Mutex<Option<NativeSelectionEngine>>,
     latest_evidence: Mutex<Option<SelectionCapture>>,
@@ -70,21 +111,11 @@ impl SelectionObserverState {
         let Some(info) = info else {
             return Ok(None);
         };
-        let text = info.text.trim().to_string();
-        if text.is_empty() {
-            return Ok(None);
-        }
-        let Some(point) = compute_anchor_point(&info)
-            .or_else(|| self.latest_evidence_anchor())
-            .or_else(current_cursor_pos)
-        else {
-            return Ok(None);
-        };
-        Ok(Some(SelectionCapture {
-            text,
-            anchor_x: point.x,
-            anchor_y: point.y,
-        }))
+        Ok(resolve_shortcut_capture(
+            &info,
+            self.latest_evidence_capture(),
+            current_cursor_pos(),
+        ))
     }
 
     pub(crate) fn remember_observed_selection(
@@ -128,14 +159,11 @@ impl SelectionObserverState {
         }
     }
 
-    fn latest_evidence_anchor(&self) -> Option<native_selection::ScreenPoint> {
+    pub(crate) fn latest_evidence_capture(&self) -> Option<SelectionCapture> {
         self.latest_evidence
             .lock()
             .ok()
-            .and_then(|latest| latest.as_ref().map(|capture| native_selection::ScreenPoint {
-                x: capture.anchor_x,
-                y: capture.anchor_y,
-            }))
+            .and_then(|latest| latest.clone())
     }
 
     fn current_selection_blocking(&self) -> Result<Option<RawSelectionInfo>, String> {
@@ -208,6 +236,9 @@ fn handle_native_event(
     display_mode_state: &ToolbarDisplayModeState,
     event: NativeSelectionEvent,
 ) {
+    if clears_last_signature(&event) {
+        observer_state.clear_last_signature();
+    }
     match event {
         NativeSelectionEvent::Status(status) => {
             eprintln!("[quick-bar] 原生取词状态: {status}");
@@ -221,12 +252,8 @@ fn handle_native_event(
             ..
         } => {
             eprintln!("[quick-bar] 原生取词未接入选区: {program_name} {reason}");
-            if reason == "empty-selection" {
-                observer_state.clear_last_signature();
-            }
         }
         NativeSelectionEvent::MouseDown { x, y } => {
-            observer_state.clear_last_signature();
             dispatch_external_action(
                 app,
                 toolbar_state,
@@ -234,11 +261,9 @@ fn handle_native_event(
             );
         }
         NativeSelectionEvent::MouseWheel => {
-            observer_state.clear_last_signature();
             dispatch_external_action(app, toolbar_state, ToolbarExternalAction::MouseWheel);
         }
         NativeSelectionEvent::KeyDown { vk_code, sys } => {
-            observer_state.clear_last_signature();
             dispatch_external_action(
                 app,
                 toolbar_state,
@@ -319,5 +344,205 @@ fn handle_selection(
             }
         }
         Err(error) => eprintln!("[quick-bar] 处理选区事实失败: {error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use native_selection::{PositionLevel, RawSelectionInfo, ScreenPoint, SelectionMethod};
+
+    use super::*;
+
+    fn point(x: i32, y: i32) -> ScreenPoint {
+        ScreenPoint { x, y }
+    }
+
+    fn invalid_point() -> ScreenPoint {
+        point(
+            native_selection::INVALID_COORDINATE,
+            native_selection::INVALID_COORDINATE,
+        )
+    }
+
+    fn selection_info(text: &str, pos_level: PositionLevel) -> RawSelectionInfo {
+        RawSelectionInfo {
+            text: text.to_string(),
+            program_name: "notepad.exe".to_string(),
+            start_top: invalid_point(),
+            start_bottom: invalid_point(),
+            end_top: invalid_point(),
+            end_bottom: invalid_point(),
+            mouse_pos_start: invalid_point(),
+            mouse_pos_end: invalid_point(),
+            method: SelectionMethod::Uia,
+            pos_level,
+        }
+    }
+
+    fn evidence(text: &str, x: i32, y: i32) -> SelectionCapture {
+        SelectionCapture {
+            text: text.to_string(),
+            anchor_x: x,
+            anchor_y: y,
+        }
+    }
+
+    #[test]
+    fn shortcut_capture_prefers_uia_selection_coordinates() {
+        let mut info = selection_info("键盘选区", PositionLevel::SelFull);
+        info.end_bottom = point(30, 40);
+        let capture = resolve_shortcut_capture(
+            &info,
+            Some(evidence("最近划词", 900, 900)),
+            Some(point(800, 800)),
+        )
+        .expect("应解析出快捷键选区");
+        assert_eq!(capture.text, "键盘选区");
+        // SelFull without mouse coordinates anchors 4px below end_bottom.
+        assert_eq!((capture.anchor_x, capture.anchor_y), (30, 44));
+    }
+
+    #[test]
+    fn shortcut_capture_falls_back_to_latest_evidence_anchor() {
+        let info = selection_info("无 UIA 坐标", PositionLevel::None);
+        let capture = resolve_shortcut_capture(
+            &info,
+            Some(evidence("最近划词", 123, 456)),
+            Some(point(800, 800)),
+        )
+        .expect("应解析出快捷键选区");
+        assert_eq!(capture.anchor_x, 123);
+        assert_eq!(capture.anchor_y, 456);
+    }
+
+    #[test]
+    fn shortcut_capture_falls_back_to_current_cursor() {
+        let info = selection_info("纯键盘选区", PositionLevel::None);
+        let capture = resolve_shortcut_capture(&info, None, Some(point(777, 888)))
+            .expect("应解析出快捷键选区");
+        assert_eq!(capture.anchor_x, 777);
+        assert_eq!(capture.anchor_y, 888);
+    }
+
+    #[test]
+    fn shortcut_capture_rejects_blank_text_and_missing_anchors() {
+        let mut blank = selection_info(" \r\n\t ", PositionLevel::SelFull);
+        blank.end_bottom = point(30, 40);
+        assert!(resolve_shortcut_capture(
+            &blank,
+            Some(evidence("旧选区", 1, 2)),
+            Some(point(3, 4))
+        )
+        .is_none());
+
+        let info = selection_info("有文本但无坐标", PositionLevel::None);
+        assert!(resolve_shortcut_capture(&info, None, None).is_none());
+    }
+
+    #[test]
+    fn shortcut_capture_produces_show_command() {
+        let info = selection_info("快捷键取词", PositionLevel::None);
+        let capture =
+            resolve_shortcut_capture(&info, Some(evidence("最近划词", 55, 66)), Some(point(1, 2)))
+                .expect("快捷键路径应解析成功");
+        // This is the exact decision made by handle_shortcut_pressed().
+        let command = match Some(capture.clone()) {
+            Some(capture) => crate::quick_bar_backend::ToolbarRuntimeCommand::Show(capture),
+            None => crate::quick_bar_backend::ToolbarRuntimeCommand::Hide,
+        };
+        match command {
+            crate::quick_bar_backend::ToolbarRuntimeCommand::Show(shown) => {
+                assert_eq!(shown.text, capture.text);
+                assert_eq!(shown.anchor_x, capture.anchor_x);
+                assert_eq!(shown.anchor_y, capture.anchor_y);
+            }
+            _ => panic!("快捷键路径应产出 Show 命令"),
+        }
+    }
+
+    #[test]
+    fn duplicate_selection_signatures_are_ignored_until_reset() {
+        let state = SelectionObserverState::default();
+        let capture = evidence("重复选区", 10, 20);
+        let signature = SelectionSignature::from_capture(&capture);
+
+        assert!(state.remember_last_signature(signature.clone()).unwrap());
+        assert!(
+            !state.remember_last_signature(signature.clone()).unwrap(),
+            "完全相同的文字与位置必须被去重"
+        );
+        assert!(state
+            .remember_last_signature(SelectionSignature {
+                text: "不同文本".to_string(),
+                anchor_x: 10,
+                anchor_y: 20,
+            })
+            .unwrap());
+
+        state.clear_last_signature();
+        assert!(
+            state.remember_last_signature(signature).unwrap(),
+            "签名重置后相同选区必须能再次弹出"
+        );
+    }
+
+    #[test]
+    fn external_activity_and_empty_selection_clear_the_signature() {
+        let empty_selection = NativeSelectionEvent::SelectionMissed {
+            reason: "empty-selection".to_string(),
+            program_name: "notepad.exe".to_string(),
+            method: SelectionMethod::Uia,
+            pos_level: PositionLevel::None,
+        };
+        let not_found = NativeSelectionEvent::SelectionMissed {
+            reason: "not-found".to_string(),
+            program_name: "notepad.exe".to_string(),
+            method: SelectionMethod::Uia,
+            pos_level: PositionLevel::None,
+        };
+        let selection =
+            NativeSelectionEvent::Selection(selection_info("选区", PositionLevel::None));
+        let clearing_events = [
+            empty_selection.clone(),
+            NativeSelectionEvent::MouseDown { x: 10, y: 20 },
+            NativeSelectionEvent::MouseWheel,
+            NativeSelectionEvent::KeyDown {
+                vk_code: 0x1B,
+                sys: false,
+            },
+        ];
+        let preserving_events = [
+            not_found,
+            selection,
+            NativeSelectionEvent::Status("started".to_string()),
+            NativeSelectionEvent::Error("boom".to_string()),
+        ];
+
+        for event in &clearing_events {
+            assert!(
+                clears_last_signature(event),
+                "事件应清空去重签名: {event:?}"
+            );
+        }
+        for event in &preserving_events {
+            assert!(
+                !clears_last_signature(event),
+                "事件不应清空去重签名: {event:?}"
+            );
+        }
+
+        let state = SelectionObserverState::default();
+        let signature = SelectionSignature::from_capture(&evidence("同样文字", 7, 8));
+        for event in &clearing_events {
+            assert!(state.remember_last_signature(signature.clone()).unwrap());
+            if clears_last_signature(event) {
+                state.clear_last_signature();
+            }
+            assert!(
+                state.remember_last_signature(signature.clone()).unwrap(),
+                "去重签名被清空后必须允许再次弹出: {event:?}"
+            );
+            state.clear_last_signature();
+        }
     }
 }

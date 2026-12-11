@@ -117,6 +117,35 @@ mod platform {
         pub fn qb_sel_current_cursor_pos(x: *mut i32, y: *mut i32) -> i32;
         #[allow(dead_code)]
         pub fn qb_sel_test_peek_event_roundtrip() -> i32;
+        #[allow(dead_code)]
+        pub fn qb_sel_test_clipboard_peek_event_name() -> *const u16;
+        #[allow(dead_code)]
+        pub fn qb_sel_test_self_toolbar_class_name() -> *const u16;
+        #[allow(dead_code)]
+        pub fn qb_sel_test_is_self_toolbar_class(class_name: *const u16) -> i32;
+        #[allow(dead_code)]
+        pub fn qb_sel_test_engine_hook_window(engine: *mut QbEngine) -> isize;
+        #[allow(dead_code)]
+        pub fn qb_sel_test_engine_post_hook_message(
+            engine: *mut QbEngine,
+            message: u32,
+            wparam: usize,
+            lparam: isize,
+        ) -> i32;
+        #[allow(dead_code)]
+        pub fn qb_sel_test_create_invisible_edit_window() -> isize;
+        #[allow(dead_code)]
+        pub fn qb_sel_test_destroy_invisible_edit_window(edit_hwnd: isize) -> i32;
+        #[allow(dead_code)]
+        pub fn qb_sel_test_set_edit_text(edit_hwnd: isize, text: *const u16) -> i32;
+        #[allow(dead_code)]
+        pub fn qb_sel_test_set_edit_selection(edit_hwnd: isize, start: u32, end: u32) -> i32;
+        #[allow(dead_code)]
+        pub fn qb_sel_test_read_window_selection(
+            hwnd: isize,
+            out_info: *mut QbSelectionInfo,
+            error_message: *mut *mut c_char,
+        ) -> i32;
     }
 }
 
@@ -177,6 +206,68 @@ mod platform {
     #[allow(dead_code)]
     pub unsafe fn qb_sel_test_peek_event_roundtrip() -> i32 {
         0
+    }
+
+    #[allow(dead_code)]
+    pub unsafe fn qb_sel_test_clipboard_peek_event_name() -> *const u16 {
+        std::ptr::null()
+    }
+
+    #[allow(dead_code)]
+    pub unsafe fn qb_sel_test_self_toolbar_class_name() -> *const u16 {
+        std::ptr::null()
+    }
+
+    #[allow(dead_code)]
+    pub unsafe fn qb_sel_test_is_self_toolbar_class(_class_name: *const u16) -> i32 {
+        0
+    }
+
+    #[allow(dead_code)]
+    pub unsafe fn qb_sel_test_engine_hook_window(_engine: *mut QbEngine) -> isize {
+        0
+    }
+
+    #[allow(dead_code)]
+    pub unsafe fn qb_sel_test_engine_post_hook_message(
+        _engine: *mut QbEngine,
+        _message: u32,
+        _wparam: usize,
+        _lparam: isize,
+    ) -> i32 {
+        0
+    }
+
+    #[allow(dead_code)]
+    pub unsafe fn qb_sel_test_create_invisible_edit_window() -> isize {
+        0
+    }
+
+    #[allow(dead_code)]
+    pub unsafe fn qb_sel_test_destroy_invisible_edit_window(_edit_hwnd: isize) -> i32 {
+        0
+    }
+
+    #[allow(dead_code)]
+    pub unsafe fn qb_sel_test_set_edit_text(_edit_hwnd: isize, _text: *const u16) -> i32 {
+        0
+    }
+
+    #[allow(dead_code)]
+    pub unsafe fn qb_sel_test_set_edit_selection(_edit_hwnd: isize, _start: u32, _end: u32) -> i32 {
+        0
+    }
+
+    #[allow(dead_code)]
+    pub unsafe fn qb_sel_test_read_window_selection(
+        _hwnd: isize,
+        _out_info: *mut QbSelectionInfo,
+        error_message: *mut *mut c_char,
+    ) -> i32 {
+        if !error_message.is_null() {
+            *error_message = std::ptr::null_mut();
+        }
+        -1
     }
 }
 

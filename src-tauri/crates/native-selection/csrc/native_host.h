@@ -55,6 +55,21 @@ struct NativeEvent
 
 using NativeEventCallback = std::function<void(const NativeEvent &event)>;
 
+/**
+ * Window class of Quick Bar's own native toolbar.
+ *
+ * @warning Must stay byte-for-byte identical to `WINDOW_CLASS_NAME` in
+ * `native-toolbar/src/window.rs`; automatic retrieval is suppressed for this
+ * class so clicking the toolbar can never select its own pixels.
+ */
+inline constexpr wchar_t kQuickBarToolbarWindowClassName[] = L"NativeToolbarWindow";
+
+/** @return true when `className` is Quick Bar's own native toolbar class. */
+bool IsQuickBarToolbarWindowClass(const wchar_t *className);
+
+/** @return true when `hwnd` belongs to Quick Bar's own native toolbar class. */
+bool IsQuickBarToolbarWindow(HWND hwnd);
+
 /** Immutable configuration captured when the host starts. */
 struct NativeSelectionOptions
 {
@@ -98,6 +113,12 @@ class NativeHost
 
     /** @brief Ask the hook thread to atomically reinstall both low-level hooks. */
     bool ReinstallHooks(std::string &error);
+
+    /** @brief Test helper: hidden hook window handle, or NULL when stopped. */
+    HWND GetHookWindowForTest() const;
+
+    /** @brief Test helper: post a message to the hidden hook window. */
+    bool PostHookWindowMessageForTest(UINT message, WPARAM wParam, LPARAM lParam);
 
   private:
     struct Impl;
