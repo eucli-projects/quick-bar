@@ -211,7 +211,7 @@ fn shortcut_handler(
                     }
                 }
                 Err(error) => {
-                    if let Err(hide_error) = crate::toolbar_window::hide_toolbar(&app, &toolbar_state) {
+                    if let Err(hide_error) = crate::toolbar_window::hide_toolbar(&toolbar_state) {
                         eprintln!("[quick-bar] {hide_error}");
                     }
                     eprintln!("[quick-bar] {error}");

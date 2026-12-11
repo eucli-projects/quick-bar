@@ -1,8 +1,12 @@
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
 
+use native_toolbar::{
+    IconBitmap, IconRasterizer, NativeToolbarController, ToolbarButtonItem, ToolbarShowRequest,
+    ToolbarUiEvent,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{
     Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WindowEvent,
@@ -10,38 +14,50 @@ use tauri::{
 use tokio::sync::Notify;
 
 use crate::{
+    quick_bar_backend::{
+        QuickBarBackendState, ToolbarButtonClickOutcome, ToolbarExternalAction,
+        ToolbarRuntimeCommand, ToolbarRuntimeFacts,
+    },
     result_window_preferences::{
         self, ResultWindowCloseMode, ResultWindowDisplayMode, ResultWindowPreferencesState,
         DEFAULT_RESULT_HEIGHT, DEFAULT_RESULT_WIDTH, MIN_RESULT_HEIGHT, MIN_RESULT_WIDTH,
     },
-    quick_bar_backend::{ToolbarExternalAction, ToolbarRuntimeCommand, ToolbarRuntimeFacts},
     selection_capture::SelectionCapture,
 };
 
-const TOOLBAR_LABEL: &str = "quick-bar-toolbar";
 const RESULT_LABEL: &str = "quick-bar-result";
-const TOOLBAR_EVENT: &str = "quick-bar-selection";
-const TOOLBAR_VISIBILITY_EVENT: &str = "quick-bar-toolbar-visibility";
 const RESULT_EVENT: &str = "quick-bar-result";
 const RESULT_VISIBILITY_EVENT: &str = "quick-bar-result-visibility";
-const TOOLBAR_BOOTSTRAP_CONTENT_WIDTH: u32 = 300;
-const TOOLBAR_BOOTSTRAP_CONTENT_HEIGHT: u32 = 58;
-const TOOLBAR_SHADOW_SPACE: u32 = 12;
-const TOOLBAR_BOOTSTRAP_WIDTH: u32 = TOOLBAR_BOOTSTRAP_CONTENT_WIDTH + TOOLBAR_SHADOW_SPACE * 2;
-const TOOLBAR_BOOTSTRAP_HEIGHT: u32 = TOOLBAR_BOOTSTRAP_CONTENT_HEIGHT + TOOLBAR_SHADOW_SPACE * 2;
-const TOOLBAR_SHADOW_SPACE_I32: i32 = TOOLBAR_SHADOW_SPACE as i32;
-const TOOLBAR_MARGIN: i32 = 10;
 const RESULT_READY_TIMEOUT_MS: u64 = 2000;
 const RESULT_INTERNAL_DRAG_HIDE_GRACE_MS: u64 = 1200;
 const HIDDEN_WINDOW_POSITION: i32 = -100000;
+const POPUP_MARGIN: i32 = 10;
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ToolbarPayload {
-    selected_text: String,
-    anchor_x: i32,
-    anchor_y: i32,
-    layout_request_id: u64,
+/// Adapts the embedded Lucide rasterizer to the native toolbar renderer.
+struct LucideAdapter(lucide_icons::LucideIconRasterizer);
+
+impl IconRasterizer for LucideAdapter {
+    fn rasterize(
+        &self,
+        icon_id: &str,
+        seed: &str,
+        size_px: u32,
+        color_rgba: [u8; 4],
+    ) -> Option<IconBitmap> {
+        self.0
+            .rasterize(
+                icon_id,
+                seed,
+                size_px,
+                lucide_icons::DEFAULT_ICON_STROKE_WIDTH,
+                color_rgba,
+            )
+            .map(|icon| IconBitmap {
+                width: icon.width,
+                height: icon.height,
+                premultiplied_rgba: icon.premultiplied_rgba,
+            })
+    }
 }
 
 #[derive(Clone)]
@@ -72,10 +88,52 @@ pub(crate) struct ResultPayload {
     config_fields: Option<Vec<serde_json::Value>>,
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ToolbarVisibilityPayload {
-    visible: bool,
+impl ResultPayload {
+    fn new(title: String, status: &str) -> Self {
+        Self {
+            title,
+            status: status.to_string(),
+            text: None,
+            error_text: None,
+            selected_text: None,
+            app: None,
+            app_id: None,
+            capability_id: None,
+            config_fields: None,
+        }
+    }
+
+    fn done(title: String, text: String) -> Self {
+        Self {
+            text: Some(text),
+            ..Self::new(title, "done")
+        }
+    }
+
+    fn error(title: String, error_text: String) -> Self {
+        Self {
+            error_text: Some(error_text),
+            ..Self::new(title, "error")
+        }
+    }
+
+    fn selecting(
+        title: String,
+        selected_text: String,
+        app: serde_json::Value,
+        app_id: String,
+        capability_id: String,
+        config_fields: Vec<serde_json::Value>,
+    ) -> Self {
+        Self {
+            selected_text: Some(selected_text),
+            app: Some(app),
+            app_id: Some(app_id),
+            capability_id: Some(capability_id),
+            config_fields: Some(config_fields),
+            ..Self::new(title, "selecting")
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -87,19 +145,11 @@ struct ResultVisibilityPayload {
 pub(crate) struct ToolbarState {
     active_context: Mutex<Option<ToolbarContext>>,
     latest_result: Mutex<Option<ResultPayload>>,
-    toolbar_layout_request_id: Mutex<u64>,
-    toolbar_bounds: Mutex<Option<ToolbarBounds>>,
     result_internal_drag_until: Mutex<Option<Instant>>,
     result_ready: Mutex<bool>,
     result_ready_notify: Notify,
-}
-
-#[derive(Clone, Copy)]
-struct ToolbarBounds {
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
+    cached_buttons: Mutex<Option<Vec<ToolbarButtonItem>>>,
+    native_toolbar: Mutex<Option<Arc<NativeToolbarController>>>,
 }
 
 impl Default for ToolbarState {
@@ -107,11 +157,11 @@ impl Default for ToolbarState {
         Self {
             active_context: Mutex::new(None),
             latest_result: Mutex::new(None),
-            toolbar_layout_request_id: Mutex::new(0),
-            toolbar_bounds: Mutex::new(None),
             result_internal_drag_until: Mutex::new(None),
             result_ready: Mutex::new(false),
             result_ready_notify: Notify::new(),
+            cached_buttons: Mutex::new(None),
+            native_toolbar: Mutex::new(None),
         }
     }
 }
@@ -153,76 +203,20 @@ impl ToolbarState {
         &self,
         action: &ToolbarExternalAction,
     ) -> Result<ToolbarRuntimeFacts, String> {
+        let native_toolbar = self.native_toolbar()?;
         let pointer_inside_toolbar = match action {
-            ToolbarExternalAction::MouseDown { x, y } => self
-                .toolbar_bounds()?
-                .is_some_and(|bounds| bounds.contains(*x, *y)),
+            ToolbarExternalAction::MouseDown { x, y } => native_toolbar
+                .as_ref()
+                .is_some_and(|toolbar| toolbar.contains_point(*x, *y)),
             ToolbarExternalAction::MouseWheel | ToolbarExternalAction::KeyDown { .. } => false,
         };
+        let native_visible = native_toolbar
+            .as_ref()
+            .is_some_and(|toolbar| toolbar.is_visible());
         Ok(ToolbarRuntimeFacts {
-            has_active_context: self.has_active_context()?,
+            has_active_context: native_visible || self.has_active_context()?,
             pointer_inside_toolbar,
         })
-    }
-
-    fn set_toolbar_bounds(&self, bounds: ToolbarBounds) -> Result<(), String> {
-        let mut current = self
-            .toolbar_bounds
-            .lock()
-            .map_err(|_| "Quick Bar 浮动条位置状态锁定失败".to_string())?;
-        *current = Some(bounds);
-        Ok(())
-    }
-
-    fn clear_toolbar_bounds(&self) -> Result<(), String> {
-        let mut current = self
-            .toolbar_bounds
-            .lock()
-            .map_err(|_| "Quick Bar 浮动条位置状态锁定失败".to_string())?;
-        *current = None;
-        Ok(())
-    }
-
-    fn toolbar_bounds(&self) -> Result<Option<ToolbarBounds>, String> {
-        self.toolbar_bounds
-            .lock()
-            .map(|value| *value)
-            .map_err(|_| "Quick Bar 浮动条位置状态锁定失败".to_string())
-    }
-
-    fn toolbar_payload(&self) -> Result<Option<ToolbarPayload>, String> {
-        let Some(context) = self.active_context()? else {
-            return Ok(None);
-        };
-        Ok(Some(payload_from_context(
-            context,
-            self.toolbar_layout_request_id()?,
-        )))
-    }
-
-    fn begin_toolbar_layout(&self) -> Result<u64, String> {
-        let mut current = self
-            .toolbar_layout_request_id
-            .lock()
-            .map_err(|_| "Quick Bar 浮动条布局状态锁定失败".to_string())?;
-        *current += 1;
-        Ok(*current)
-    }
-
-    fn cancel_toolbar_layout(&self) -> Result<(), String> {
-        let mut current = self
-            .toolbar_layout_request_id
-            .lock()
-            .map_err(|_| "Quick Bar 浮动条布局状态锁定失败".to_string())?;
-        *current += 1;
-        Ok(())
-    }
-
-    fn toolbar_layout_request_id(&self) -> Result<u64, String> {
-        self.toolbar_layout_request_id
-            .lock()
-            .map(|value| *value)
-            .map_err(|_| "Quick Bar 浮动条布局状态锁定失败".to_string())
     }
 
     fn set_result(&self, payload: ResultPayload) -> Result<(), String> {
@@ -296,65 +290,212 @@ impl ToolbarState {
             .await
             .map_err(|_| "Quick Bar 结果浮窗未完成准备".to_string())?
     }
+
+    fn set_cached_buttons(&self, buttons: Vec<ToolbarButtonItem>) -> Result<(), String> {
+        let mut cache = self
+            .cached_buttons
+            .lock()
+            .map_err(|_| "Quick Bar 按钮缓存锁定失败".to_string())?;
+        *cache = Some(buttons);
+        Ok(())
+    }
+
+    fn cached_buttons(&self) -> Result<Option<Vec<ToolbarButtonItem>>, String> {
+        self.cached_buttons
+            .lock()
+            .map(|cache| cache.clone())
+            .map_err(|_| "Quick Bar 按钮缓存锁定失败".to_string())
+    }
+
+    fn cached_button_title(&self, button_id: &str) -> Result<Option<String>, String> {
+        Ok(self.cached_buttons()?.and_then(|buttons| {
+            buttons
+                .into_iter()
+                .find(|button| button.id == button_id)
+                .map(|button| button.title)
+        }))
+    }
+
+    fn native_toolbar(&self) -> Result<Option<Arc<NativeToolbarController>>, String> {
+        self.native_toolbar
+            .lock()
+            .map(|toolbar| toolbar.clone())
+            .map_err(|_| "原生浮动条状态锁定失败".to_string())
+    }
+
+    fn set_native_toolbar(&self, controller: Arc<NativeToolbarController>) -> Result<(), String> {
+        let mut current = self
+            .native_toolbar
+            .lock()
+            .map_err(|_| "原生浮动条状态锁定失败".to_string())?;
+        *current = Some(controller);
+        Ok(())
+    }
+
+    pub(crate) fn shutdown(&self) {
+        let controller = self
+            .native_toolbar
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(controller) = controller {
+            controller.shutdown();
+        }
+    }
 }
 
-#[tauri::command]
-pub(crate) fn quick_bar_toolbar_payload(
-    state: tauri::State<'_, Arc<ToolbarState>>,
-) -> Result<Option<ToolbarPayload>, String> {
-    state.toolbar_payload()
-}
-
-#[tauri::command]
-pub(crate) fn quick_bar_toolbar_ready(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Arc<ToolbarState>>,
-    layout_request_id: u64,
-    width: u32,
-    height: u32,
+/// Creates the native toolbar controller and fills the in-memory button cache.
+pub(crate) fn install(
+    app: &tauri::AppHandle,
+    state: &Arc<ToolbarState>,
+    backend_state: Arc<QuickBarBackendState>,
+    preferences_state: Arc<ResultWindowPreferencesState>,
 ) -> Result<(), String> {
-    let state = state.inner().clone();
-    if width == 0 || height == 0 {
-        return Err("Quick Bar 浮动条尺寸无效".to_string());
+    if state.native_toolbar()?.is_some() {
+        return Err("原生浮动条已初始化".to_string());
     }
-    if state.toolbar_layout_request_id()? != layout_request_id {
-        return Ok(());
-    }
-    let context = state
-        .active_context()?
-        .ok_or_else(|| "Quick Bar 缺少划词上下文，无法显示浮动条".to_string())?;
-    let window = app
-        .get_webview_window(TOOLBAR_LABEL)
-        .ok_or_else(|| "Quick Bar 浮动条窗口不存在".to_string())?;
-    let bounds = apply_popup_layout(
-        &app,
-        &window,
-        context.anchor_x - TOOLBAR_SHADOW_SPACE_I32,
-        context.anchor_y - TOOLBAR_SHADOW_SPACE_I32,
-        width,
-        height,
-        PopupPlacement::Below,
+    let controller = NativeToolbarController::new(
+        Arc::new(LucideAdapter(lucide_icons::LucideIconRasterizer::new())),
+        toolbar_event_handler(
+            app.clone(),
+            Arc::downgrade(state),
+            backend_state,
+            preferences_state,
+        ),
     )?;
-    state.set_toolbar_bounds(bounds)?;
-    if let Err(error) = window.set_always_on_top(true) {
-        log_window_warning("设置 Quick Bar 浮动条置顶失败", error);
-    }
-    if let Err(error) = window.set_ignore_cursor_events(false) {
-        log_window_warning("恢复 Quick Bar 浮动条鼠标事件失败", error);
-    }
-    window
-        .show()
-        .map_err(|e| format!("显示 Quick Bar 浮动条失败: {e}"))?;
-    set_toolbar_visibility(&window, true);
-    Ok(())
+    state.set_native_toolbar(Arc::new(controller))?;
+    refresh_cached_buttons(app, state)
 }
 
-#[tauri::command]
-pub(crate) fn hide_quick_bar_toolbar(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Arc<ToolbarState>>,
+/// Reloads the enabled button list into memory; selection popups never touch disk.
+pub(crate) fn refresh_cached_buttons(
+    app: &tauri::AppHandle,
+    state: &ToolbarState,
 ) -> Result<(), String> {
-    hide_toolbar(&app, state.inner())
+    let buttons = crate::quick_bar_backend::registry::list(app)?;
+    state.set_cached_buttons(toolbar_buttons_from_registry(buttons))
+}
+
+fn toolbar_buttons_from_registry(
+    buttons: Vec<crate::quick_bar_backend::registry::RegistryButton>,
+) -> Vec<ToolbarButtonItem> {
+    buttons
+        .into_iter()
+        .filter(|button| button.enabled != Some(false))
+        .map(|button| ToolbarButtonItem {
+            seed: format!(
+                "{}:{}:{}:{}",
+                button.id, button.app_id, button.capability_id, button.title
+            ),
+            id: button.id,
+            title: button.title,
+            icon: button.icon,
+        })
+        .collect()
+}
+
+fn toolbar_event_handler(
+    app: tauri::AppHandle,
+    state: Weak<ToolbarState>,
+    backend_state: Arc<QuickBarBackendState>,
+    preferences_state: Arc<ResultWindowPreferencesState>,
+) -> impl Fn(ToolbarUiEvent) + Send + Sync + 'static {
+    move |event| {
+        let ToolbarUiEvent::ButtonClicked {
+            button_id,
+            selected_text,
+            anchor_x,
+            anchor_y,
+        } = event;
+        let Some(state) = state.upgrade() else {
+            return;
+        };
+        let app = app.clone();
+        let backend_state = Arc::clone(&backend_state);
+        let preferences_state = Arc::clone(&preferences_state);
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = handle_native_toolbar_button_click(
+                &app,
+                &state,
+                &backend_state,
+                &preferences_state,
+                button_id,
+                selected_text,
+                anchor_x,
+                anchor_y,
+            )
+            .await
+            {
+                eprintln!("[quick-bar] {error}");
+            }
+        });
+    }
+}
+
+async fn handle_native_toolbar_button_click(
+    app: &tauri::AppHandle,
+    state: &Arc<ToolbarState>,
+    backend_state: &QuickBarBackendState,
+    preferences_state: &Arc<ResultWindowPreferencesState>,
+    button_id: String,
+    selected_text: String,
+    anchor_x: i32,
+    anchor_y: i32,
+) -> Result<(), String> {
+    let cached_title = state.cached_button_title(&button_id)?.unwrap_or_default();
+    state.set_active_context(ToolbarContext {
+        selected_text,
+        anchor_x,
+        anchor_y,
+    })?;
+    let selected_text = state
+        .active_context()?
+        .map(|context| context.selected_text)
+        .ok_or_else(|| "Quick Bar 缺少划词上下文，无法调用能力".to_string())?;
+    if let Err(error) =
+        show_result_popup(app, state, preferences_state, cached_title.clone()).await
+    {
+        if let Err(hide_error) = hide_toolbar(state) {
+            eprintln!("[quick-bar] {hide_error}");
+        }
+        return Err(error);
+    }
+    let title = if cached_title.trim().is_empty() {
+        "Quick Bar 结果".to_string()
+    } else {
+        cached_title
+    };
+
+    match backend_state
+        .handle_toolbar_button_click(app, &button_id, &selected_text)
+        .await
+    {
+        Ok(ToolbarButtonClickOutcome::DirectResult { title, text }) => {
+            update_result_payload(app, state, ResultPayload::done(title, text))
+        }
+        Ok(ToolbarButtonClickOutcome::LazySelect {
+            title,
+            app: button_app,
+            app_id,
+            capability_id,
+            config_fields,
+        }) => {
+            let config_fields = config_fields.as_array().cloned().unwrap_or_default();
+            update_result_payload(
+                app,
+                state,
+                ResultPayload::selecting(
+                    title,
+                    selected_text,
+                    button_app,
+                    app_id,
+                    capability_id,
+                    config_fields,
+                ),
+            )
+        }
+        Err(error) => update_result_payload(app, state, ResultPayload::error(title, error)),
+    }
 }
 
 #[tauri::command]
@@ -390,24 +531,45 @@ pub(crate) async fn show_quick_bar_result_popup(
     preferences_state: tauri::State<'_, Arc<ResultWindowPreferencesState>>,
     title: String,
 ) -> Result<(), String> {
-    let state = state.inner().clone();
-    let preferences_state = preferences_state.inner().clone();
+    show_result_popup(&app, state.inner(), preferences_state.inner(), title).await
+}
+
+#[tauri::command]
+pub(crate) fn update_quick_bar_result_popup(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<ToolbarState>>,
+    payload: ResultPayload,
+) -> Result<(), String> {
+    update_result_payload(&app, state.inner(), payload)
+}
+
+fn update_result_payload(
+    app: &tauri::AppHandle,
+    state: &ToolbarState,
+    payload: ResultPayload,
+) -> Result<(), String> {
+    validate_result_status(&payload.status)?;
+    state.set_result(payload.clone())?;
+    let Some(window) = app.get_webview_window(RESULT_LABEL) else {
+        return Ok(());
+    };
+    window
+        .emit(RESULT_EVENT, payload)
+        .map_err(|e| format!("刷新 Quick Bar 结果浮窗失败: {e}"))
+}
+
+async fn show_result_popup(
+    app: &tauri::AppHandle,
+    state: &Arc<ToolbarState>,
+    preferences_state: &Arc<ResultWindowPreferencesState>,
+    title: String,
+) -> Result<(), String> {
     let context = state
         .active_context()?
         .ok_or_else(|| "Quick Bar 缺少划词上下文，无法显示结果浮窗".to_string())?;
-    let result = ResultPayload {
-        title: title.trim().to_string(),
-        status: "loading".to_string(),
-        text: None,
-        error_text: None,
-        selected_text: None,
-        app: None,
-        app_id: None,
-        capability_id: None,
-        config_fields: None,
-    };
+    let result = ResultPayload::new(title.trim().to_string(), "loading");
     state.set_result(result.clone())?;
-    ensure_result_window(&app, Arc::clone(&state), Arc::clone(&preferences_state))?;
+    ensure_result_window(app, Arc::clone(state), Arc::clone(preferences_state))?;
     state.wait_result_ready().await?;
     let preferences = preferences_state.preferences()?;
     let result_size = preferences
@@ -419,7 +581,7 @@ pub(crate) async fn show_quick_bar_result_popup(
         .ok_or_else(|| "Quick Bar 结果浮窗不存在".to_string())?;
     if preferences.display_mode == ResultWindowDisplayMode::Fixed {
         apply_fixed_result_layout(
-            &app,
+            app,
             &window,
             &preferences,
             context.anchor_x,
@@ -427,7 +589,7 @@ pub(crate) async fn show_quick_bar_result_popup(
         )?;
     } else {
         apply_popup_layout(
-            &app,
+            app,
             &window,
             context.anchor_x,
             context.anchor_y,
@@ -452,37 +614,43 @@ pub(crate) async fn show_quick_bar_result_popup(
     if let Err(error) = window.set_focus() {
         log_window_warning("聚焦 Quick Bar 结果浮窗失败", error);
     }
-    if let Err(error) = hide_toolbar(&app, &state) {
+    if let Err(error) = hide_toolbar(state) {
         log_window_warning("隐藏 Quick Bar 浮动条失败", error);
     }
     Ok(())
-}
-
-#[tauri::command]
-pub(crate) fn update_quick_bar_result_popup(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Arc<ToolbarState>>,
-    payload: ResultPayload,
-) -> Result<(), String> {
-    validate_result_status(&payload.status)?;
-    state.set_result(payload.clone())?;
-    let Some(window) = app.get_webview_window(RESULT_LABEL) else {
-        return Ok(());
-    };
-    window
-        .emit(RESULT_EVENT, payload)
-        .map_err(|e| format!("刷新 Quick Bar 结果浮窗失败: {e}"))
 }
 
 pub(crate) fn show_toolbar_from_capture(
     app: &tauri::AppHandle,
     state: &Arc<ToolbarState>,
     capture: SelectionCapture,
-) -> Result<u64, String> {
+) -> Result<(), String> {
     if let Err(error) = hide_result_popup(app) {
         log_window_warning("隐藏 Quick Bar 结果浮窗失败", error);
     }
-    show_toolbar(app, state, context_from_capture(capture))
+    let buttons = match state.cached_buttons()? {
+        Some(buttons) => buttons,
+        None => {
+            refresh_cached_buttons(app, state)?;
+            state
+                .cached_buttons()?
+                .ok_or_else(|| "Quick Bar 按钮缓存尚未就绪".to_string())?
+        }
+    };
+    let toolbar = state
+        .native_toolbar()?
+        .ok_or_else(|| "原生浮动条尚未初始化".to_string())?;
+    state.set_active_context(context_from_capture(capture.clone()))?;
+    if let Err(error) = toolbar.show(ToolbarShowRequest {
+        selected_text: capture.text,
+        anchor_x: capture.anchor_x,
+        anchor_y: capture.anchor_y,
+        buttons,
+    }) {
+        let _ = state.clear_active_context();
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub(crate) fn apply_toolbar_command(
@@ -492,30 +660,16 @@ pub(crate) fn apply_toolbar_command(
 ) -> Result<(), String> {
     match command {
         ToolbarRuntimeCommand::None => Ok(()),
-        ToolbarRuntimeCommand::Show(capture) => show_toolbar_from_capture(app, state, capture).map(|_| ()),
-        ToolbarRuntimeCommand::Hide => hide_toolbar(app, state),
+        ToolbarRuntimeCommand::Show(capture) => show_toolbar_from_capture(app, state, capture),
+        ToolbarRuntimeCommand::Hide => hide_toolbar(state),
     }
 }
 
-pub(crate) fn hide_toolbar(app: &tauri::AppHandle, state: &ToolbarState) -> Result<(), String> {
-    state.cancel_toolbar_layout()?;
+pub(crate) fn hide_toolbar(state: &ToolbarState) -> Result<(), String> {
     state.clear_active_context()?;
-    state.clear_toolbar_bounds()?;
-    if let Some(window) = app.get_webview_window(TOOLBAR_LABEL) {
-        if let Err(error) = window.set_ignore_cursor_events(true) {
-            log_window_warning("设置 Quick Bar 浮动条鼠标穿透失败", error);
-        }
-        set_toolbar_visibility(&window, false);
-    }
-    Ok(())
-}
-
-fn set_toolbar_visibility(window: &WebviewWindow, visible: bool) {
-    if let Err(error) = window.emit(
-        TOOLBAR_VISIBILITY_EVENT,
-        ToolbarVisibilityPayload { visible },
-    ) {
-        log_window_warning("刷新 Quick Bar 浮动条可见状态失败", error);
+    match state.native_toolbar()? {
+        Some(toolbar) => toolbar.hide(),
+        None => Ok(()),
     }
 }
 
@@ -538,85 +692,11 @@ fn hide_result_popup(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn show_toolbar(
-    app: &tauri::AppHandle,
-    state: &Arc<ToolbarState>,
-    context: ToolbarContext,
-) -> Result<u64, String> {
-    state.set_active_context(context.clone())?;
-    let layout_request_id = state.begin_toolbar_layout()?;
-    let payload = payload_from_context(context, layout_request_id);
-    let window = ensure_toolbar_window(app, Arc::clone(state))?;
-    if let Err(error) = window.emit(TOOLBAR_EVENT, payload) {
-        log_window_warning("刷新 Quick Bar 浮动条内容失败", error);
-    }
-    Ok(layout_request_id)
-}
-
-fn ensure_toolbar_window(
-    app: &tauri::AppHandle,
-    state: Arc<ToolbarState>,
-) -> Result<WebviewWindow, String> {
-    if let Some(window) = app.get_webview_window(TOOLBAR_LABEL) {
-        return Ok(window);
-    }
-
-    let window = tauri::WebviewWindowBuilder::new(
-        app,
-        TOOLBAR_LABEL,
-        WebviewUrl::App("index.html?view=toolbar".into()),
-    )
-    .title("Quick Bar")
-    .inner_size(
-        TOOLBAR_BOOTSTRAP_WIDTH as f64,
-        TOOLBAR_BOOTSTRAP_HEIGHT as f64,
-    )
-    .decorations(false)
-    .resizable(false)
-    .maximizable(false)
-    .minimizable(false)
-    .closable(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .transparent(true)
-    .shadow(false)
-    .focused(false)
-    .visible(false)
-    .build()
-    .map_err(|e| format!("创建 Quick Bar 浮动条窗口失败: {e}"))?;
-
-    let app_for_focus = app.clone();
-    window.on_window_event(move |event| {
-        if matches!(event, tauri::WindowEvent::Focused(false)) {
-            let _ = hide_toolbar(&app_for_focus, &state);
-        }
-    });
-    Ok(window)
-}
-
 fn context_from_capture(capture: SelectionCapture) -> ToolbarContext {
     ToolbarContext {
         selected_text: capture.text,
         anchor_x: capture.anchor_x,
         anchor_y: capture.anchor_y,
-    }
-}
-
-fn payload_from_context(context: ToolbarContext, layout_request_id: u64) -> ToolbarPayload {
-    ToolbarPayload {
-        selected_text: context.selected_text,
-        anchor_x: context.anchor_x,
-        anchor_y: context.anchor_y,
-        layout_request_id,
-    }
-}
-
-impl ToolbarBounds {
-    fn contains(self, x: i32, y: i32) -> bool {
-        x >= self.x
-            && x <= self.x + self.width as i32
-            && y >= self.y
-            && y <= self.y + self.height as i32
     }
 }
 
@@ -732,7 +812,6 @@ fn apply_fixed_result_layout(
 
 #[derive(Clone, Copy)]
 enum PopupPlacement {
-    Below,
     AvoidSelection,
     Center,
 }
@@ -745,20 +824,14 @@ fn apply_popup_layout(
     width: u32,
     height: u32,
     placement: PopupPlacement,
-) -> Result<ToolbarBounds, String> {
+) -> Result<(), String> {
     let position = popup_position(app, anchor_x, anchor_y, width, height, placement)?;
     window
         .set_size(PhysicalSize::new(width, height))
-        .map_err(|e| format!("设置 Quick Bar 浮动条尺寸失败: {e}"))?;
+        .map_err(|e| format!("设置 Quick Bar 结果浮窗尺寸失败: {e}"))?;
     window
         .set_position(position)
-        .map_err(|e| format!("设置 Quick Bar 浮动条位置失败: {e}"))?;
-    Ok(ToolbarBounds {
-        x: position.x,
-        y: position.y,
-        width,
-        height,
-    })
+        .map_err(|e| format!("设置 Quick Bar 结果浮窗位置失败: {e}"))
 }
 
 fn popup_position(
@@ -782,18 +855,17 @@ fn popup_position(
                 && anchor_y <= area.position.y + area.size.height as i32
         })
         .or_else(|| monitors.first())
-        .ok_or_else(|| "没有可用屏幕，无法显示 Quick Bar 浮动条".to_string())?;
+        .ok_or_else(|| "没有可用屏幕，无法显示 Quick Bar 结果浮窗".to_string())?;
     let area = monitor.work_area();
     let max_x = area.position.x + area.size.width as i32 - width as i32;
     let max_y = area.position.y + area.size.height as i32 - height as i32;
-    let mut x = anchor_x + TOOLBAR_MARGIN;
+    let mut x = anchor_x + POPUP_MARGIN;
     let center_x = area.position.x + (area.size.width as i32 - width as i32) / 2;
     let center_y = area.position.y + (area.size.height as i32 - height as i32) / 2;
-    let below_y = anchor_y + TOOLBAR_MARGIN;
-    let above_y = anchor_y - height as i32 - TOOLBAR_MARGIN;
+    let below_y = anchor_y + POPUP_MARGIN;
+    let above_y = anchor_y - height as i32 - POPUP_MARGIN;
     let below_fits = below_y <= max_y;
     let mut y = match placement {
-        PopupPlacement::Below => below_y,
         PopupPlacement::AvoidSelection if below_fits => below_y,
         PopupPlacement::AvoidSelection => above_y,
         PopupPlacement::Center => center_y,
@@ -815,4 +887,57 @@ fn validate_result_status(status: &str) -> Result<(), String> {
 
 fn log_window_warning(action: &str, error: impl std::fmt::Display) {
     eprintln!("[quick-bar] {action}: {error}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::quick_bar_backend::registry::{RegistryButton, RegistryButtonMode};
+    use serde_json::json;
+
+    fn registry_button(id: &str, title: &str, enabled: Option<bool>) -> RegistryButton {
+        RegistryButton {
+            id: id.to_string(),
+            app: json!({ "id": "app" }),
+            app_id: "app".to_string(),
+            capability_id: "capability".to_string(),
+            title: title.to_string(),
+            icon: "sparkles".to_string(),
+            mode: RegistryButtonMode::Direct,
+            config: json!({}),
+            config_fields: json!([]),
+            enabled,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn registry_buttons_map_to_enabled_toolbar_items() {
+        let items = toolbar_buttons_from_registry(vec![
+            registry_button("btn-a", "翻译", Some(true)),
+            registry_button("btn-b", "停用", Some(false)),
+            registry_button("btn-c", "默认启用", None),
+        ]);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "btn-a");
+        assert_eq!(items[0].title, "翻译");
+        assert_eq!(items[0].icon, "sparkles");
+        assert_eq!(items[0].seed, "btn-a:app:capability:翻译");
+        assert_eq!(items[1].id, "btn-c");
+    }
+
+    #[test]
+    fn lucide_adapter_rasterizes_visible_icons() {
+        let adapter = LucideAdapter(lucide_icons::LucideIconRasterizer::new());
+        let bitmap = adapter
+            .rasterize("sparkles", "seed", 20, [17, 24, 39, 255])
+            .expect("Lucide 图标应能光栅化");
+        assert_eq!(bitmap.width, 20);
+        assert_eq!(bitmap.height, 20);
+        assert_eq!(bitmap.premultiplied_rgba.len(), 20 * 20 * 4);
+        assert!(bitmap
+            .premultiplied_rgba
+            .chunks_exact(4)
+            .any(|pixel| pixel[3] > 0));
+    }
 }
