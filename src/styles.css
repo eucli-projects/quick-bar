@@ -3,15 +3,7 @@
   --quickbar-floating-text: #111827;
   --quickbar-floating-muted: #64748b;
   --quickbar-floating-hover: #f1f5f9;
-  --quickbar-toolbar-icon-hover: #4f7f64;
   --quickbar-result-topbar: #f8fafc;
-  --quickbar-toolbar-shadow-space: 12px;
-  --quickbar-toolbar-radius: 8px;
-  --quickbar-toolbar-button-width: 28px;
-  --quickbar-toolbar-button-height: 34px;
-  --quickbar-toolbar-icon-size: 20px;
-  --quickbar-toolbar-min-surface-width: 160px;
-  --quickbar-toolbar-min-window-width: calc(var(--quickbar-toolbar-min-surface-width) + 24px);
   color: #111827;
   background: transparent;
   font-synthesis: none;
@@ -26,7 +18,6 @@ body {
   background: transparent;
 }
 
-body[data-quickbar-view="toolbar"],
 body[data-quickbar-view="result"] {
   width: 100vw;
   height: 100vh;
@@ -35,11 +26,6 @@ body[data-quickbar-view="result"] {
   background: transparent;
 }
 
-body[data-quickbar-view="toolbar"] {
-  background: transparent;
-}
-
-body[data-quickbar-view="toolbar"] #app,
 body[data-quickbar-view="result"] #app {
   background: transparent;
 }
@@ -164,8 +150,7 @@ input {
 .quickbar-result-action,
 .quickbar-result-close,
 .quickbar-button-card-actions button:not(.quickbar-action-button),
-.quickbar-button-delete-confirm button:not(.quickbar-action-button),
-.quickbar-toolbar-shell button {
+.quickbar-button-delete-confirm button:not(.quickbar-action-button) {
   appearance: none;
   border: 0;
   cursor: pointer;
@@ -199,7 +184,6 @@ input {
 .quickbar-display-mode-option:focus-visible,
 .quickbar-button-card-actions button:not(.quickbar-action-button):focus-visible,
 .quickbar-button-delete-confirm button:not(.quickbar-action-button):focus-visible,
-.quickbar-toolbar-shell button:focus-visible,
 .quickbar-settings-tab:focus-visible {
   box-shadow: 0 0 0 3px rgba(91, 95, 247, 0.24);
   outline: none;
@@ -582,111 +566,6 @@ input {
 .quickbar-shortcut-warn {
   color: var(--quickbar-warning);
   background: var(--quickbar-warning-soft);
-}
-
-.quickbar-toolbar-shell,
-.quickbar-toolbar-shell * {
-  box-sizing: border-box;
-}
-
-.quickbar-toolbar-shell {
-  width: max-content;
-  min-width: var(--quickbar-toolbar-min-window-width);
-  height: max-content;
-  padding: var(--quickbar-toolbar-shadow-space);
-  position: relative;
-  display: inline-flex;
-  align-items: stretch;
-  justify-content: flex-start;
-  gap: 0;
-  color: var(--quickbar-floating-text);
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  overflow: hidden;
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
-}
-
-.quickbar-toolbar-shell--hidden {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.quickbar-toolbar-shell::before {
-  content: "";
-  position: absolute;
-  inset: var(--quickbar-toolbar-shadow-space);
-  border-radius: var(--quickbar-toolbar-radius);
-  background: var(--quickbar-floating-surface);
-  box-shadow: 0 6px 12px rgba(15, 23, 42, 0.16);
-  pointer-events: none;
-}
-
-.quickbar-toolbar-shell > * {
-  position: relative;
-  z-index: 1;
-}
-
-.quickbar-toolbar-shell button {
-  flex: 0 0 auto;
-  width: var(--quickbar-toolbar-button-width);
-  min-width: var(--quickbar-toolbar-button-width);
-  height: var(--quickbar-toolbar-button-height);
-  min-height: var(--quickbar-toolbar-button-height);
-  border-left: 0;
-  border-radius: 0;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--quickbar-floating-text);
-  font-size: 13px;
-  font-weight: 900;
-  background: transparent;
-  overflow: hidden;
-  line-height: 0;
-  white-space: nowrap;
-  transition: color 120ms ease, background 120ms ease;
-}
-
-.quickbar-toolbar-shell button:first-of-type {
-  border-left: 0;
-  border-top-left-radius: var(--quickbar-toolbar-radius);
-  border-bottom-left-radius: var(--quickbar-toolbar-radius);
-}
-
-.quickbar-toolbar-shell button:last-of-type {
-  border-top-right-radius: var(--quickbar-toolbar-radius);
-  border-bottom-right-radius: var(--quickbar-toolbar-radius);
-}
-
-.quickbar-toolbar-shell button:hover,
-.quickbar-toolbar-shell button:focus-visible {
-  color: var(--quickbar-toolbar-icon-hover);
-  background: var(--quickbar-floating-hover);
-}
-
-.quickbar-toolbar-icon {
-  width: var(--quickbar-toolbar-icon-size);
-  height: var(--quickbar-toolbar-icon-size);
-  flex-shrink: 0;
-  transition: color 120ms ease;
-}
-
-.quickbar-toolbar-error,
-.quickbar-toolbar-loading,
-.quickbar-toolbar-empty {
-  width: max-content;
-  max-width: min(calc(100vw - 24px), 480px);
-  min-height: var(--quickbar-toolbar-button-height);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 14px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--quickbar-floating-muted);
-  overflow-wrap: anywhere;
 }
 
 .quickbar-result-shell,

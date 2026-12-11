@@ -1,0 +1,13 @@
+[package]
+name = "native-selection"
+version = "0.1.0"
+edition = "2021"
+description = "Static Windows text-selection engine (selection-hook v2.1.2 core without N-API)"
+license = "MIT"
+
+[lib]
+name = "native_selection"
+path = "src/lib.rs"
+
+[build-dependencies]
+cc = "1"

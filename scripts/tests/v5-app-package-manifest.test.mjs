@@ -26,6 +26,16 @@ test('应用清单位于仓库根目录且可完整装载', async () => {
   }
 })
 
+test('构建配置不捆绑 Node 取词运行时', async () => {
+  const config = await loadAppConfig()
+  for (const profileId of ['dev', 'release']) {
+    const runtimeEntries = config.profiles[profileId].files.filter(
+      file => file.from.includes('selection-runtime') || file.to.includes('selection-runtime'),
+    )
+    assert.deepEqual(runtimeEntries, [], `profiles.${profileId} 不允许携带 selection-runtime`)
+  }
+})
+
 test('清单拒绝非桌面类型', () => {
   assert.throws(
     () => normalizeV5AppManifest(

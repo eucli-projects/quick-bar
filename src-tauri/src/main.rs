@@ -47,12 +47,27 @@ fn pick_data_dir(app: tauri::AppHandle) -> Result<Option<DataDirStatus>, String>
     };
     data_dir::save_data_dir(&app, &path)?;
     quick_bar_backend::ensure_ready(&app)?;
+    toolbar_window::refresh_cached_buttons(&app, app.state::<Arc<ToolbarState>>().inner())?;
     Ok(Some(data_dir::data_dir_status(&app)?))
 }
 
 #[tauri::command]
-fn restart_backend(app: tauri::AppHandle) -> Result<DataDirStatus, String> {
+fn restart_backend(
+    app: tauri::AppHandle,
+    selection_observer_state: tauri::State<
+        '_,
+        Arc<quick_bar_backend::selection_observer::SelectionObserverState>,
+    >,
+) -> Result<DataDirStatus, String> {
     quick_bar_backend::ensure_ready(&app)?;
+    toolbar_window::refresh_cached_buttons(&app, app.state::<Arc<ToolbarState>>().inner())?;
+    if selection_observer_state.is_running() {
+        if let Err(error) = selection_observer_state.reinstall_hooks() {
+            eprintln!("[quick-bar] 重新安装取词钩子失败: {error}");
+        }
+    } else {
+        eprintln!("[quick-bar] 原生取词引擎未运行，跳过取词钩子重装");
+    }
     data_dir::data_dir_status(&app)
 }
 
@@ -118,6 +133,7 @@ fn main() {
     let context = tauri::generate_context!("tauri.conf.json");
 
     let backend_state = Arc::new(QuickBarBackendState::default());
+    let backend_state_setup = backend_state.clone();
     let window_state = Arc::new(FwWindowState::default());
     let window_state_setup = window_state.clone();
     let toolbar_state = Arc::new(ToolbarState::default());
@@ -130,7 +146,12 @@ fn main() {
     let selection_observer_state_setup = selection_observer_state.clone();
     let shortcut_state = Arc::new(shortcut::QuickBarShortcutState::default());
     let shortcut_state_setup = shortcut_state.clone();
-    let shutdown_state = ShutdownState::new(window_state.clone(), desktop_identifier.clone());
+    let shutdown_state = ShutdownState::new(
+        window_state.clone(),
+        toolbar_state.clone(),
+        selection_observer_state.clone(),
+        desktop_identifier.clone(),
+    );
     let shutdown_state_setup = shutdown_state.clone();
     let shutdown_state_for_run = shutdown_state.clone();
 
@@ -151,12 +172,9 @@ fn main() {
             quick_bar_backend_request,
             hide_to_tray,
             quick_bar_app_ready,
-            toolbar_window::quick_bar_toolbar_payload,
-            toolbar_window::quick_bar_toolbar_ready,
             toolbar_window::quick_bar_result_payload,
             toolbar_window::quick_bar_result_popup_ready,
             toolbar_window::quick_bar_result_drag_started,
-            toolbar_window::hide_quick_bar_toolbar,
             toolbar_window::hide_quick_bar_result_popup,
             toolbar_window::show_quick_bar_result_popup,
             toolbar_window::update_quick_bar_result_popup,
@@ -224,6 +242,13 @@ fn main() {
                 app.handle(),
                 &result_window_preferences_state_setup,
             )?;
+            quick_bar_backend::ensure_ready(app.handle())?;
+            toolbar_window::install(
+                app.handle(),
+                &toolbar_state_setup,
+                backend_state_setup,
+                result_window_preferences_state_setup.clone(),
+            )?;
             quick_bar_backend::selection_observer::install(
                 app.handle().clone(),
                 selection_observer_state_setup.clone(),
@@ -237,7 +262,6 @@ fn main() {
                 selection_observer_state_setup.clone(),
             )?;
 
-            quick_bar_backend::ensure_ready(app.handle())?;
             Ok(())
         })
         .build(context)

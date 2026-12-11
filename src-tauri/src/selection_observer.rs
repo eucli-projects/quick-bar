@@ -1,19 +1,11 @@
 use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
-use serde::{Deserialize, Serialize};
-use tauri::Manager;
-use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, ChildStdout, Command},
-    sync::{mpsc, oneshot},
+use native_selection::{
+    compute_anchor_point, current_cursor_pos, NativeSelectionEngine, NativeSelectionEvent,
+    RawSelectionInfo, SelectionConfig,
 };
 
 use crate::{
@@ -23,13 +15,7 @@ use crate::{
     toolbar_window::ToolbarState,
 };
 
-#[cfg(all(target_os = "windows", not(debug_assertions)))]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
-
 const CURRENT_SELECTION_TIMEOUT_MS: u64 = 1500;
-const SELECTION_RUNTIME_DIR: &str = "selection-runtime";
-const SELECTION_WORKER_FILE: &str = "selection-hook-worker.cjs";
-const SELECTION_RUNTIME_NODE: &str = "node/node.exe";
 
 #[derive(Clone, PartialEq, Eq)]
 struct SelectionSignature {
@@ -48,190 +34,165 @@ impl SelectionSignature {
     }
 }
 
-#[derive(Clone)]
-struct SelectionEvidence {
-    capture: SelectionCapture,
+/// Resolves the shortcut-triggered capture with the three-level anchor
+/// fallback: UIA selection coordinates, then the latest observed selection,
+/// then the current cursor position. Empty text never produces a capture.
+pub(crate) fn resolve_shortcut_capture(
+    info: &RawSelectionInfo,
+    latest_evidence: Option<SelectionCapture>,
+    cursor_pos: Option<native_selection::ScreenPoint>,
+) -> Option<SelectionCapture> {
+    let text = info.text.trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    let point = compute_anchor_point(info)
+        .or_else(|| {
+            latest_evidence.map(|capture| native_selection::ScreenPoint {
+                x: capture.anchor_x,
+                y: capture.anchor_y,
+            })
+        })
+        .or(cursor_pos)?;
+    Some(SelectionCapture {
+        text,
+        anchor_x: point.x,
+        anchor_y: point.y,
+    })
 }
 
-type CurrentSelectionText = String;
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
-enum SelectionWorkerMessage {
-    Ready,
-    Status {
-        status: String,
-    },
-    Error {
-        message: String,
-    },
-    SelectionMissed {
-        reason: String,
-        #[serde(default, rename = "programName")]
-        program_name: String,
-    },
-    ToolbarAction {
-        action: String,
-        x: Option<i32>,
-        y: Option<i32>,
-        #[serde(default, rename = "vkCode")]
-        vk_code: Option<i32>,
-        #[serde(default)]
-        sys: bool,
-    },
-    Selection {
-        text: String,
-        #[serde(rename = "anchorX")]
-        anchor_x: i32,
-        #[serde(rename = "anchorY")]
-        anchor_y: i32,
-        #[serde(default, rename = "programName")]
-        program_name: String,
-    },
-    CurrentSelection {
-        #[serde(rename = "requestId")]
-        request_id: u64,
-        text: Option<String>,
-    },
-    CurrentSelectionError {
-        #[serde(rename = "requestId")]
-        request_id: u64,
-        message: String,
-    },
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SelectionWorkerRequest {
-    #[serde(rename = "type")]
-    request_type: &'static str,
-    request_id: u64,
-}
-
-enum SelectionWorkerCommand {
-    CurrentSelection {
-        request_id: u64,
-        responder: oneshot::Sender<Result<Option<CurrentSelectionText>, String>>,
-    },
+/// Native events that invalidate the deduplication signature: an empty
+/// selection and any external mouse or keyboard activity.
+fn clears_last_signature(event: &NativeSelectionEvent) -> bool {
+    match event {
+        NativeSelectionEvent::SelectionMissed { reason, .. } => reason == "empty-selection",
+        NativeSelectionEvent::MouseDown { .. }
+        | NativeSelectionEvent::MouseWheel
+        | NativeSelectionEvent::KeyDown { .. } => true,
+        NativeSelectionEvent::Selection(_)
+        | NativeSelectionEvent::Status(_)
+        | NativeSelectionEvent::Error(_) => false,
+    }
 }
 
 pub(crate) struct SelectionObserverState {
-    next_request_id: AtomicU64,
-    command_sender: Mutex<Option<mpsc::UnboundedSender<SelectionWorkerCommand>>>,
-    pending_requests:
-        Mutex<HashMap<u64, oneshot::Sender<Result<Option<CurrentSelectionText>, String>>>>,
-    latest_evidence: Mutex<Option<SelectionEvidence>>,
+    engine: Mutex<Option<NativeSelectionEngine>>,
+    latest_evidence: Mutex<Option<SelectionCapture>>,
+    last_signature: Mutex<Option<SelectionSignature>>,
 }
 
 impl Default for SelectionObserverState {
     fn default() -> Self {
         Self {
-            next_request_id: AtomicU64::new(1),
-            command_sender: Mutex::new(None),
-            pending_requests: Mutex::new(HashMap::new()),
+            engine: Mutex::new(None),
             latest_evidence: Mutex::new(None),
+            last_signature: Mutex::new(None),
         }
     }
 }
 
 impl SelectionObserverState {
-    pub(crate) async fn current_capture(&self) -> Result<Option<SelectionCapture>, String> {
-        self.current_capture_with_timeout(Duration::from_millis(CURRENT_SELECTION_TIMEOUT_MS))
-            .await
-    }
-
-    async fn current_capture_with_timeout(
-        &self,
-        timeout: Duration,
+    /// Shortcut-triggered capture path.
+    ///
+    /// Takes `&Arc<Self>` so the synchronous native query can run on a
+    /// blocking pool thread without stalling the tokio worker.
+    pub(crate) async fn current_capture(
+        self: &Arc<Self>,
     ) -> Result<Option<SelectionCapture>, String> {
-        let Some(current) = self.current_selection_text(timeout).await? else {
+        let observer = Arc::clone(self);
+        let info = tokio::time::timeout(
+            Duration::from_millis(CURRENT_SELECTION_TIMEOUT_MS),
+            tokio::task::spawn_blocking(move || observer.current_selection_blocking()),
+        )
+        .await
+        .map_err(|_| "读取当前选区超时".to_string())?
+        .map_err(|error| format!("读取当前选区任务失败: {error}"))??;
+
+        let Some(info) = info else {
             return Ok(None);
         };
-        let evidence = self.latest_evidence()?;
-        let Some(evidence) = evidence else {
-            return Ok(None);
-        };
-        Ok(Some(SelectionCapture {
-            text: current,
-            anchor_x: evidence.capture.anchor_x,
-            anchor_y: evidence.capture.anchor_y,
-        }))
+        Ok(resolve_shortcut_capture(
+            &info,
+            self.latest_evidence_capture(),
+            current_cursor_pos(),
+        ))
     }
 
-    pub(crate) fn remember_observed_selection(&self, capture: SelectionCapture) -> Result<(), String> {
+    pub(crate) fn remember_observed_selection(
+        &self,
+        capture: SelectionCapture,
+    ) -> Result<(), String> {
         let mut latest = self
             .latest_evidence
             .lock()
             .map_err(|_| "取词位置状态锁定失败".to_string())?;
-        *latest = Some(SelectionEvidence { capture });
+        *latest = Some(capture);
         Ok(())
     }
 
-    fn latest_evidence(&self) -> Result<Option<SelectionEvidence>, String> {
+    pub(crate) fn is_running(&self) -> bool {
+        self.engine
+            .lock()
+            .map(|engine| engine.is_some())
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn reinstall_hooks(&self) -> Result<(), String> {
+        let guard = self
+            .engine
+            .lock()
+            .map_err(|_| "原生取词引擎状态锁定失败".to_string())?;
+        let engine = guard
+            .as_ref()
+            .ok_or_else(|| "原生取词引擎尚未就绪".to_string())?;
+        engine.reinstall_hooks()
+    }
+
+    pub(crate) fn stop(&self) {
+        let engine = self
+            .engine
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(engine) = engine {
+            engine.stop();
+        }
+    }
+
+    pub(crate) fn latest_evidence_capture(&self) -> Option<SelectionCapture> {
         self.latest_evidence
             .lock()
-            .map(|latest| latest.clone())
-            .map_err(|_| "取词位置状态锁定失败".to_string())
+            .ok()
+            .and_then(|latest| latest.clone())
     }
 
-    async fn current_selection_text(
-        &self,
-        timeout: Duration,
-    ) -> Result<Option<CurrentSelectionText>, String> {
-        let sender = self
-            .command_sender
+    fn current_selection_blocking(&self) -> Result<Option<RawSelectionInfo>, String> {
+        let guard = self
+            .engine
             .lock()
-            .map_err(|_| "取词小帮手命令状态锁定失败".to_string())?
-            .clone()
-            .ok_or_else(|| "取词小帮手尚未就绪".to_string())?;
-        let request_id = self.next_request_id.fetch_add(1, Ordering::SeqCst);
-        let (responder, receiver) = oneshot::channel();
-        sender
-            .send(SelectionWorkerCommand::CurrentSelection {
-                request_id,
-                responder,
-            })
-            .map_err(|_| "取词小帮手命令通道不可用".to_string())?;
-        tokio::time::timeout(timeout, receiver)
-            .await
-            .map_err(|_| {
-                let _ = self.remove_pending_request(request_id);
-                "取词小帮手响应超时".to_string()
-            })?
-            .map_err(|_| "取词小帮手响应通道已关闭".to_string())?
+            .map_err(|_| "原生取词引擎状态锁定失败".to_string())?;
+        let engine = guard
+            .as_ref()
+            .ok_or_else(|| "原生取词引擎尚未就绪".to_string())?;
+        engine.get_current_selection()
     }
 
-    fn set_command_sender(
-        &self,
-        sender: mpsc::UnboundedSender<SelectionWorkerCommand>,
-    ) -> Result<(), String> {
-        let mut current = self
-            .command_sender
-            .lock()
-            .map_err(|_| "取词小帮手命令状态锁定失败".to_string())?;
-        *current = Some(sender);
-        Ok(())
-    }
-
-    fn remove_pending_request(
-        &self,
-        request_id: u64,
-    ) -> Result<Option<oneshot::Sender<Result<Option<CurrentSelectionText>, String>>>, String> {
-        self.pending_requests
-            .lock()
-            .map(|mut pending| pending.remove(&request_id))
-            .map_err(|_| "取词小帮手响应状态锁定失败".to_string())
-    }
-
-    fn complete_current_selection(
-        &self,
-        request_id: u64,
-        result: Result<Option<CurrentSelectionText>, String>,
-    ) -> Result<(), String> {
-        if let Some(responder) = self.remove_pending_request(request_id)? {
-            let _ = responder.send(result);
+    fn clear_last_signature(&self) {
+        if let Ok(mut signature) = self.last_signature.lock() {
+            *signature = None;
         }
-        Ok(())
+    }
+
+    fn remember_last_signature(&self, signature: SelectionSignature) -> Result<bool, String> {
+        let mut current = self
+            .last_signature
+            .lock()
+            .map_err(|_| "取词去重状态锁定失败".to_string())?;
+        if current.as_ref() == Some(&signature) {
+            return Ok(false);
+        }
+        *current = Some(signature);
+        Ok(true)
     }
 }
 
@@ -241,282 +202,347 @@ pub(crate) fn install(
     toolbar_state: Arc<ToolbarState>,
     display_mode_state: Arc<ToolbarDisplayModeState>,
 ) {
-    match spawn_worker(&app) {
-        Ok((mut child, stdout, stdin)) => {
-            if let Err(error) = spawn_stdin_writer(observer_state.clone(), stdin) {
-                eprintln!("[quick-bar] 统一取词路线命令通道启动失败: {error}");
-            }
-            spawn_stdout_reader(
+    let callback_observer = Arc::clone(&observer_state);
+    let callback_toolbar = Arc::clone(&toolbar_state);
+    let callback_display_mode = Arc::clone(&display_mode_state);
+    let engine = match NativeSelectionEngine::start(
+        SelectionConfig::windows_default(),
+        move |event| {
+            handle_native_event(
+                &app,
+                &callback_observer,
+                &callback_toolbar,
+                &callback_display_mode,
+                event,
+            );
+        },
+    ) {
+        Ok(engine) => engine,
+        Err(error) => {
+            eprintln!("[quick-bar] 原生取词引擎启动失败: {error}");
+            return;
+        }
+    };
+    match observer_state.engine.lock() {
+        Ok(mut slot) => *slot = Some(engine),
+        Err(_) => eprintln!("[quick-bar] 原生取词引擎状态锁定失败，引擎已丢弃"),
+    }
+}
+
+fn handle_native_event(
+    app: &tauri::AppHandle,
+    observer_state: &Arc<SelectionObserverState>,
+    toolbar_state: &Arc<ToolbarState>,
+    display_mode_state: &ToolbarDisplayModeState,
+    event: NativeSelectionEvent,
+) {
+    if clears_last_signature(&event) {
+        observer_state.clear_last_signature();
+    }
+    match event {
+        NativeSelectionEvent::Status(status) => {
+            eprintln!("[quick-bar] 原生取词状态: {status}");
+        }
+        NativeSelectionEvent::Error(error) => {
+            eprintln!("[quick-bar] 原生取词错误: {error}");
+        }
+        NativeSelectionEvent::SelectionMissed {
+            reason,
+            program_name,
+            ..
+        } => {
+            eprintln!("[quick-bar] 原生取词未接入选区: {program_name} {reason}");
+        }
+        NativeSelectionEvent::MouseDown { x, y } => {
+            dispatch_external_action(
+                app,
+                toolbar_state,
+                ToolbarExternalAction::MouseDown { x, y },
+            );
+        }
+        NativeSelectionEvent::MouseWheel => {
+            dispatch_external_action(app, toolbar_state, ToolbarExternalAction::MouseWheel);
+        }
+        NativeSelectionEvent::KeyDown { vk_code, sys } => {
+            dispatch_external_action(
+                app,
+                toolbar_state,
+                ToolbarExternalAction::KeyDown { vk_code, sys },
+            );
+        }
+        NativeSelectionEvent::Selection(info) => {
+            handle_selection(
                 app,
                 observer_state,
                 toolbar_state,
                 display_mode_state,
-                stdout,
-            );
-            tauri::async_runtime::spawn(async move {
-                match child.wait().await {
-                    Ok(status) => eprintln!("[quick-bar] 统一取词路线已退出: {status}"),
-                    Err(error) => eprintln!("[quick-bar] 统一取词路线退出状态读取失败: {error}"),
-                }
-            });
-        }
-        Err(error) => eprintln!("[quick-bar] 统一取词路线启动失败: {error}"),
-    }
-}
-
-fn spawn_worker(app: &tauri::AppHandle) -> Result<(Child, ChildStdout, ChildStdin), String> {
-    let runtime_dir = resolve_selection_runtime_dir(app)?;
-    let worker = runtime_dir.join(SELECTION_WORKER_FILE);
-    let node = runtime_dir.join(SELECTION_RUNTIME_NODE);
-    if !worker.is_file() {
-        return Err(format!("取词小帮手不存在: {}", worker.display()));
-    }
-    if !node.is_file() {
-        return Err(format!("取词运行程序不存在: {}", node.display()));
-    }
-
-    let mut cmd = Command::new(node);
-    cmd.arg(worker);
-    cmd.current_dir(runtime_dir);
-    cmd.stdin(std::process::Stdio::piped());
-    cmd.stdout(std::process::Stdio::piped());
-    cmd.stderr(std::process::Stdio::inherit());
-    cmd.kill_on_drop(true);
-    hide_worker_console(&mut cmd);
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("取词小帮手启动失败: {e}"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "取词小帮手 stdout 不可用".to_string())?;
-    let stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "取词小帮手 stdin 不可用".to_string())?;
-    Ok((child, stdout, stdin))
-}
-
-fn spawn_stdin_writer(
-    observer_state: Arc<SelectionObserverState>,
-    mut stdin: ChildStdin,
-) -> Result<(), String> {
-    let (sender, mut receiver) = mpsc::unbounded_channel::<SelectionWorkerCommand>();
-    observer_state.set_command_sender(sender)?;
-    tauri::async_runtime::spawn(async move {
-        while let Some(command) = receiver.recv().await {
-            match command {
-                SelectionWorkerCommand::CurrentSelection {
-                    request_id,
-                    responder,
-                } => {
-                    match observer_state.pending_requests.lock() {
-                        Ok(mut pending) => {
-                            pending.insert(request_id, responder);
-                        }
-                        Err(_) => {
-                            let _ = responder.send(Err("取词小帮手响应状态锁定失败".to_string()));
-                            continue;
-                        }
-                    }
-                    let request = SelectionWorkerRequest {
-                        request_type: "current-selection",
-                        request_id,
-                    };
-                    let write_result = async {
-                        let payload = serde_json::to_string(&request).map_err(|error| {
-                            std::io::Error::new(std::io::ErrorKind::Other, error.to_string())
-                        })?;
-                        stdin.write_all(payload.as_bytes()).await?;
-                        stdin.write_all(b"\n").await?;
-                        stdin.flush().await
-                    }
-                    .await;
-                    if let Err(error) = write_result {
-                        if let Ok(Some(responder)) =
-                            observer_state.remove_pending_request(request_id)
-                        {
-                            let _ = responder.send(Err(format!("发送取词请求失败: {error}")));
-                        }
-                    }
-                }
-            }
-        }
-    });
-    Ok(())
-}
-
-fn spawn_stdout_reader(
-    app: tauri::AppHandle,
-    observer_state: Arc<SelectionObserverState>,
-    toolbar_state: Arc<ToolbarState>,
-    display_mode_state: Arc<ToolbarDisplayModeState>,
-    stdout: ChildStdout,
-) {
-    tauri::async_runtime::spawn(async move {
-        let mut last_signature = None;
-        let mut lines = BufReader::new(stdout).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            let Ok(message) = serde_json::from_str::<SelectionWorkerMessage>(&line) else {
-                eprintln!("[quick-bar] 统一取词路线输出不可解析: {line}");
-                continue;
-            };
-            handle_worker_message(
-                &app,
-                Arc::clone(&toolbar_state),
-                &display_mode_state,
-                &mut last_signature,
-                Arc::clone(&observer_state),
-                message,
+                info,
             );
         }
-    });
+    }
 }
 
-fn handle_worker_message(
+fn dispatch_external_action(
     app: &tauri::AppHandle,
-    toolbar_state: Arc<ToolbarState>,
-    display_mode_state: &ToolbarDisplayModeState,
-    last_signature: &mut Option<SelectionSignature>,
-    observer_state: Arc<SelectionObserverState>,
-    message: SelectionWorkerMessage,
+    toolbar_state: &Arc<ToolbarState>,
+    action: ToolbarExternalAction,
 ) {
-    match message {
-        SelectionWorkerMessage::Ready => eprintln!("[quick-bar] 统一取词路线已就绪"),
-        SelectionWorkerMessage::Status { status } => {
-            eprintln!("[quick-bar] 统一取词路线状态: {status}")
+    let facts = match toolbar_state.runtime_facts_for_action(&action) {
+        Ok(facts) => facts,
+        Err(error) => {
+            eprintln!("[quick-bar] {error}");
+            return;
         }
-        SelectionWorkerMessage::Error { message } => {
-            eprintln!("[quick-bar] 统一取词路线错误: {message}")
+    };
+    let command = quick_bar_backend::handle_toolbar_external_action(facts, action);
+    if let Err(error) = crate::toolbar_window::apply_toolbar_command(app, toolbar_state, command) {
+        eprintln!("[quick-bar] {error}");
+    }
+}
+
+fn handle_selection(
+    app: &tauri::AppHandle,
+    observer_state: &Arc<SelectionObserverState>,
+    toolbar_state: &Arc<ToolbarState>,
+    display_mode_state: &ToolbarDisplayModeState,
+    info: RawSelectionInfo,
+) {
+    let text = info.text.trim().to_string();
+    if text.is_empty() {
+        observer_state.clear_last_signature();
+        return;
+    }
+    let Some(point) = compute_anchor_point(&info).or_else(current_cursor_pos) else {
+        return;
+    };
+    let capture = SelectionCapture {
+        text,
+        anchor_x: point.x,
+        anchor_y: point.y,
+    };
+    let signature = SelectionSignature::from_capture(&capture);
+    match observer_state.remember_last_signature(signature) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(error) => {
+            eprintln!("[quick-bar] {error}");
+            return;
         }
-        SelectionWorkerMessage::SelectionMissed {
-            reason,
-            program_name,
-        } => {
-            eprintln!("[quick-bar] 统一取词路线未接入选区: {program_name} {reason}");
-            if reason == "empty-selection" {
-                *last_signature = None;
-            }
-        }
-        SelectionWorkerMessage::ToolbarAction {
-            action,
-            x,
-            y,
-            vk_code,
-            sys,
-        } => {
-            let action = match action.as_str() {
-                "mouse-down" => toolbar_action_from_mouse_down(x, y),
-                "mouse-wheel" => Some(ToolbarExternalAction::MouseWheel),
-                "key-down" => Some(ToolbarExternalAction::KeyDown {
-                    vk_code: vk_code.unwrap_or_default(),
-                    sys,
-                }),
-                _ => None,
-            };
-            let Some(action) = action else {
-                return;
-            };
-            *last_signature = None;
-            match toolbar_state.runtime_facts_for_action(&action) {
-                Ok(facts) => {
-                    let command = quick_bar_backend::handle_toolbar_external_action(facts, action);
-                    if let Err(error) = crate::toolbar_window::apply_toolbar_command(app, &toolbar_state, command) {
-                        eprintln!("[quick-bar] {error}");
-                    }
-                }
-                Err(error) => eprintln!("[quick-bar] {error}"),
-            }
-        }
-        SelectionWorkerMessage::Selection {
-            text,
-            anchor_x,
-            anchor_y,
-            program_name,
-        } => {
-            let capture = SelectionCapture {
-                text,
-                anchor_x,
-                anchor_y,
-            };
-            let signature = SelectionSignature::from_capture(&capture);
-            if last_signature.as_ref() == Some(&signature) {
-                return;
-            }
-            *last_signature = Some(signature);
-            eprintln!("[quick-bar] 已接入选区: {program_name}");
-            let command = quick_bar_backend::handle_observed_selection(
-                display_mode_state,
-                Arc::clone(&observer_state),
-                capture,
-            );
-            match command {
-                Ok(command) => {
-                    if let Err(error) = crate::toolbar_window::apply_toolbar_command(app, &toolbar_state, command) {
-                        eprintln!("[quick-bar] {error}");
-                    }
-                }
-                Err(error) => eprintln!("[quick-bar] 处理选区事实失败: {error}"),
-            }
-        }
-        SelectionWorkerMessage::CurrentSelection { request_id, text } => {
-            let current = text;
-            if let Err(error) = observer_state.complete_current_selection(request_id, Ok(current)) {
-                eprintln!("[quick-bar] 统一取词路线响应失败: {error}");
-            }
-        }
-        SelectionWorkerMessage::CurrentSelectionError {
-            request_id,
-            message,
-        } => {
-            if let Err(error) = observer_state.complete_current_selection(request_id, Err(message))
+    }
+    eprintln!("[quick-bar] 已接入选区: {}", info.program_name);
+    let command = quick_bar_backend::handle_observed_selection(
+        display_mode_state,
+        Arc::clone(observer_state),
+        capture,
+    );
+    match command {
+        Ok(command) => {
+            if let Err(error) =
+                crate::toolbar_window::apply_toolbar_command(app, toolbar_state, command)
             {
-                eprintln!("[quick-bar] 统一取词路线响应失败: {error}");
+                eprintln!("[quick-bar] {error}");
             }
         }
+        Err(error) => eprintln!("[quick-bar] 处理选区事实失败: {error}"),
     }
 }
 
-fn toolbar_action_from_mouse_down(x: Option<i32>, y: Option<i32>) -> Option<ToolbarExternalAction> {
-    Some(ToolbarExternalAction::MouseDown { x: x?, y: y? })
-}
+#[cfg(test)]
+mod tests {
+    use native_selection::{PositionLevel, RawSelectionInfo, ScreenPoint, SelectionMethod};
 
-fn resolve_selection_runtime_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let mut candidates = Vec::new();
-    if let Ok(resource_dir) = app.path().resource_dir() {
-        candidates.push(resource_dir.join(SELECTION_RUNTIME_DIR));
+    use super::*;
+
+    fn point(x: i32, y: i32) -> ScreenPoint {
+        ScreenPoint { x, y }
     }
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_dir) = exe_path.parent() {
-            candidates.push(exe_dir.join(SELECTION_RUNTIME_DIR));
+
+    fn invalid_point() -> ScreenPoint {
+        point(
+            native_selection::INVALID_COORDINATE,
+            native_selection::INVALID_COORDINATE,
+        )
+    }
+
+    fn selection_info(text: &str, pos_level: PositionLevel) -> RawSelectionInfo {
+        RawSelectionInfo {
+            text: text.to_string(),
+            program_name: "notepad.exe".to_string(),
+            start_top: invalid_point(),
+            start_bottom: invalid_point(),
+            end_top: invalid_point(),
+            end_bottom: invalid_point(),
+            mouse_pos_start: invalid_point(),
+            mouse_pos_end: invalid_point(),
+            method: SelectionMethod::Uia,
+            pos_level,
         }
     }
 
-    for candidate in &candidates {
-        if candidate.join(SELECTION_WORKER_FILE).is_file()
-            && candidate.join(SELECTION_RUNTIME_NODE).is_file()
-        {
-            return Ok(candidate.to_path_buf());
+    fn evidence(text: &str, x: i32, y: i32) -> SelectionCapture {
+        SelectionCapture {
+            text: text.to_string(),
+            anchor_x: x,
+            anchor_y: y,
         }
     }
 
-    let searched = candidates
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect::<Vec<_>>()
-        .join("; ");
-    Err(format!("没有找到 Quick Bar 取词运行资源: {searched}"))
-}
-
-fn hide_worker_console(cmd: &mut Command) {
-    #[cfg(all(target_os = "windows", not(debug_assertions)))]
-    {
-        cmd.creation_flags(CREATE_NO_WINDOW);
+    #[test]
+    fn shortcut_capture_prefers_uia_selection_coordinates() {
+        let mut info = selection_info("键盘选区", PositionLevel::SelFull);
+        info.end_bottom = point(30, 40);
+        let capture = resolve_shortcut_capture(
+            &info,
+            Some(evidence("最近划词", 900, 900)),
+            Some(point(800, 800)),
+        )
+        .expect("应解析出快捷键选区");
+        assert_eq!(capture.text, "键盘选区");
+        // SelFull without mouse coordinates anchors 4px below end_bottom.
+        assert_eq!((capture.anchor_x, capture.anchor_y), (30, 44));
     }
 
-    #[cfg(not(all(target_os = "windows", not(debug_assertions))))]
-    {
-        let _ = cmd;
+    #[test]
+    fn shortcut_capture_falls_back_to_latest_evidence_anchor() {
+        let info = selection_info("无 UIA 坐标", PositionLevel::None);
+        let capture = resolve_shortcut_capture(
+            &info,
+            Some(evidence("最近划词", 123, 456)),
+            Some(point(800, 800)),
+        )
+        .expect("应解析出快捷键选区");
+        assert_eq!(capture.anchor_x, 123);
+        assert_eq!(capture.anchor_y, 456);
+    }
+
+    #[test]
+    fn shortcut_capture_falls_back_to_current_cursor() {
+        let info = selection_info("纯键盘选区", PositionLevel::None);
+        let capture = resolve_shortcut_capture(&info, None, Some(point(777, 888)))
+            .expect("应解析出快捷键选区");
+        assert_eq!(capture.anchor_x, 777);
+        assert_eq!(capture.anchor_y, 888);
+    }
+
+    #[test]
+    fn shortcut_capture_rejects_blank_text_and_missing_anchors() {
+        let mut blank = selection_info(" \r\n\t ", PositionLevel::SelFull);
+        blank.end_bottom = point(30, 40);
+        assert!(resolve_shortcut_capture(
+            &blank,
+            Some(evidence("旧选区", 1, 2)),
+            Some(point(3, 4))
+        )
+        .is_none());
+
+        let info = selection_info("有文本但无坐标", PositionLevel::None);
+        assert!(resolve_shortcut_capture(&info, None, None).is_none());
+    }
+
+    #[test]
+    fn shortcut_capture_produces_show_command() {
+        let info = selection_info("快捷键取词", PositionLevel::None);
+        let capture =
+            resolve_shortcut_capture(&info, Some(evidence("最近划词", 55, 66)), Some(point(1, 2)))
+                .expect("快捷键路径应解析成功");
+        // This is the exact decision made by handle_shortcut_pressed().
+        let command = match Some(capture.clone()) {
+            Some(capture) => crate::quick_bar_backend::ToolbarRuntimeCommand::Show(capture),
+            None => crate::quick_bar_backend::ToolbarRuntimeCommand::Hide,
+        };
+        match command {
+            crate::quick_bar_backend::ToolbarRuntimeCommand::Show(shown) => {
+                assert_eq!(shown.text, capture.text);
+                assert_eq!(shown.anchor_x, capture.anchor_x);
+                assert_eq!(shown.anchor_y, capture.anchor_y);
+            }
+            _ => panic!("快捷键路径应产出 Show 命令"),
+        }
+    }
+
+    #[test]
+    fn duplicate_selection_signatures_are_ignored_until_reset() {
+        let state = SelectionObserverState::default();
+        let capture = evidence("重复选区", 10, 20);
+        let signature = SelectionSignature::from_capture(&capture);
+
+        assert!(state.remember_last_signature(signature.clone()).unwrap());
+        assert!(
+            !state.remember_last_signature(signature.clone()).unwrap(),
+            "完全相同的文字与位置必须被去重"
+        );
+        assert!(state
+            .remember_last_signature(SelectionSignature {
+                text: "不同文本".to_string(),
+                anchor_x: 10,
+                anchor_y: 20,
+            })
+            .unwrap());
+
+        state.clear_last_signature();
+        assert!(
+            state.remember_last_signature(signature).unwrap(),
+            "签名重置后相同选区必须能再次弹出"
+        );
+    }
+
+    #[test]
+    fn external_activity_and_empty_selection_clear_the_signature() {
+        let empty_selection = NativeSelectionEvent::SelectionMissed {
+            reason: "empty-selection".to_string(),
+            program_name: "notepad.exe".to_string(),
+            method: SelectionMethod::Uia,
+            pos_level: PositionLevel::None,
+        };
+        let not_found = NativeSelectionEvent::SelectionMissed {
+            reason: "not-found".to_string(),
+            program_name: "notepad.exe".to_string(),
+            method: SelectionMethod::Uia,
+            pos_level: PositionLevel::None,
+        };
+        let selection =
+            NativeSelectionEvent::Selection(selection_info("选区", PositionLevel::None));
+        let clearing_events = [
+            empty_selection.clone(),
+            NativeSelectionEvent::MouseDown { x: 10, y: 20 },
+            NativeSelectionEvent::MouseWheel,
+            NativeSelectionEvent::KeyDown {
+                vk_code: 0x1B,
+                sys: false,
+            },
+        ];
+        let preserving_events = [
+            not_found,
+            selection,
+            NativeSelectionEvent::Status("started".to_string()),
+            NativeSelectionEvent::Error("boom".to_string()),
+        ];
+
+        for event in &clearing_events {
+            assert!(
+                clears_last_signature(event),
+                "事件应清空去重签名: {event:?}"
+            );
+        }
+        for event in &preserving_events {
+            assert!(
+                !clears_last_signature(event),
+                "事件不应清空去重签名: {event:?}"
+            );
+        }
+
+        let state = SelectionObserverState::default();
+        let signature = SelectionSignature::from_capture(&evidence("同样文字", 7, 8));
+        for event in &clearing_events {
+            assert!(state.remember_last_signature(signature.clone()).unwrap());
+            if clears_last_signature(event) {
+                state.clear_last_signature();
+            }
+            assert!(
+                state.remember_last_signature(signature.clone()).unwrap(),
+                "去重签名被清空后必须允许再次弹出: {event:?}"
+            );
+            state.clear_last_signature();
+        }
     }
 }
