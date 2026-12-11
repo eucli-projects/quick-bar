@@ -3,12 +3,16 @@ pub(crate) mod registry;
 #[path = "selection_observer.rs"]
 pub(crate) mod selection_observer;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, Mutex,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::Manager;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use tokio::sync::oneshot;
 
 use crate::{
     data_dir,
@@ -22,13 +26,109 @@ const DATA_VERSION: u32 = 1;
 const META_FILE: &str = "_meta.json";
 const MIGRATIONS_FILE: &str = "_migrations.json";
 
+struct InFlightCapabilityCall {
+    generation: u64,
+    cancel_tx: oneshot::Sender<()>,
+}
+
+pub(crate) struct CapabilityCall {
+    pub(crate) generation: u64,
+    pub(crate) cancel_rx: oneshot::Receiver<()>,
+}
+
+/// Serializes in-flight capability executions: every new execution bumps the
+/// generation, cancels the previous execution and invalidates stale result writes.
+pub(crate) struct CapabilityCallSlot {
+    latest_generation: AtomicU64,
+    in_flight: Mutex<Option<InFlightCapabilityCall>>,
+}
+
+impl Default for CapabilityCallSlot {
+    fn default() -> Self {
+        Self {
+            latest_generation: AtomicU64::new(0),
+            in_flight: Mutex::new(None),
+        }
+    }
+}
+
+impl CapabilityCallSlot {
+    pub(crate) fn begin(&self) -> Result<CapabilityCall, String> {
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        let mut in_flight = self
+            .in_flight
+            .lock()
+            .map_err(|_| "Quick Bar 在途能力调用状态锁定失败".to_string())?;
+        // 代次递增与槽位替换必须在同一临界区内完成，保证 is_current 与
+        // 真正留在槽位中的调用严格一致。
+        let generation = self.latest_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some(previous) = in_flight.take() {
+            let _ = previous.cancel_tx.send(());
+        }
+        *in_flight = Some(InFlightCapabilityCall {
+            generation,
+            cancel_tx,
+        });
+        Ok(CapabilityCall {
+            generation,
+            cancel_rx,
+        })
+    }
+
+    pub(crate) fn finish(&self, generation: u64) -> Result<(), String> {
+        let mut in_flight = self
+            .in_flight
+            .lock()
+            .map_err(|_| "Quick Bar 在途能力调用状态锁定失败".to_string())?;
+        if in_flight
+            .as_ref()
+            .is_some_and(|call| call.generation == generation)
+        {
+            *in_flight = None;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn cancel_in_flight(&self) -> Result<bool, String> {
+        let mut in_flight = self
+            .in_flight
+            .lock()
+            .map_err(|_| "Quick Bar 在途能力调用状态锁定失败".to_string())?;
+        match in_flight.take() {
+            Some(call) => {
+                // 取消后该代次立即过期，迟到的结果不得再刷新结果窗。
+                self.latest_generation.fetch_add(1, Ordering::SeqCst);
+                let _ = call.cancel_tx.send(());
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    pub(crate) fn is_current(&self, generation: u64) -> bool {
+        self.latest_generation.load(Ordering::SeqCst) == generation
+    }
+
+    #[cfg(test)]
+    pub(crate) fn in_flight_generation(&self) -> Result<Option<u64>, String> {
+        self.in_flight
+            .lock()
+            .map(|in_flight| in_flight.as_ref().map(|call| call.generation))
+            .map_err(|_| "Quick Bar 在途能力调用状态锁定失败".to_string())
+    }
+}
+
 pub(crate) struct QuickBarBackendState {
     registry_lock: Mutex<()>,
+    capability_calls: Arc<CapabilityCallSlot>,
 }
 
 impl Default for QuickBarBackendState {
     fn default() -> Self {
-        Self { registry_lock: Mutex::new(()) }
+        Self {
+            registry_lock: Mutex::new(()),
+            capability_calls: Arc::new(CapabilityCallSlot::default()),
+        }
     }
 }
 
@@ -183,7 +283,7 @@ impl QuickBarBackendState {
                 to_value(button)
             }
             "quickBar.capability.list" => host_capability::list(params).await,
-            "quickBar.capability.invoke" => host_capability::invoke(params).await,
+            "quickBar.capability.invoke" => self.invoke_capability(params).await,
             "quickBar.capability.options" => host_capability::query_options(params).await,
             "quickBar.toolbar.buttonClick" => {
                 let input: ToolbarButtonClickParams = decode_params(params)?;
@@ -196,6 +296,25 @@ impl QuickBarBackendState {
         }
     }
 
+    pub(crate) fn capability_calls(&self) -> Arc<CapabilityCallSlot> {
+        Arc::clone(&self.capability_calls)
+    }
+
+    pub(crate) fn cancel_in_flight_capability(&self) -> Result<bool, String> {
+        self.capability_calls.cancel_in_flight()
+    }
+
+    pub(crate) fn capability_call_is_current(&self, generation: u64) -> bool {
+        self.capability_calls.is_current(generation)
+    }
+
+    async fn invoke_capability(&self, params: Value) -> Result<Value, String> {
+        let call = self.capability_calls.begin()?;
+        let result = host_capability::invoke_cancellable(params, call.cancel_rx).await;
+        self.capability_calls.finish(call.generation)?;
+        result
+    }
+
     fn with_registry_lock<T>(&self, run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         let _guard = self
             .registry_lock
@@ -204,11 +323,20 @@ impl QuickBarBackendState {
         run()
     }
 
-    pub(crate) async fn handle_toolbar_button_click(
+    pub(crate) fn begin_capability_call(&self) -> Result<CapabilityCall, String> {
+        self.capability_calls.begin()
+    }
+
+    pub(crate) fn finish_capability_call(&self, generation: u64) -> Result<(), String> {
+        self.capability_calls.finish(generation)
+    }
+
+    pub(crate) async fn execute_toolbar_button_click(
         &self,
         app: &tauri::AppHandle,
         button_id: &str,
         selected_text: &str,
+        cancel_rx: oneshot::Receiver<()>,
     ) -> Result<ToolbarButtonClickOutcome, String> {
         let button_id = button_id.trim();
         let selected_text = selected_text.trim();
@@ -219,24 +347,50 @@ impl QuickBarBackendState {
             return Err("当前没有可用的划词内容".to_string());
         }
         let button = self.with_registry_lock(|| registry::find_enabled(app, button_id))?;
-        if button.mode == registry::RegistryButtonMode::LazySelect {
-            let config_fields = button.config_fields.clone();
-            if !config_fields.as_array().is_some_and(|fields| !fields.is_empty()) {
-                return Err("临时选择按钮缺少配置项".to_string());
+        match button.mode {
+            registry::RegistryButtonMode::LazySelect => {
+                drop(cancel_rx);
+                let config_fields = button.config_fields.clone();
+                if !config_fields
+                    .as_array()
+                    .is_some_and(|fields| !fields.is_empty())
+                {
+                    return Err("临时选择按钮缺少配置项".to_string());
+                }
+                Ok(ToolbarButtonClickOutcome::LazySelect {
+                    title: button.title,
+                    app: button.app,
+                    app_id: button.app_id,
+                    capability_id: button.capability_id,
+                    config_fields,
+                })
             }
-            return Ok(ToolbarButtonClickOutcome::LazySelect {
-                title: button.title,
-                app: button.app,
-                app_id: button.app_id,
-                capability_id: button.capability_id,
-                config_fields,
-            });
+            registry::RegistryButtonMode::Direct => {
+                let response =
+                    host_capability::invoke_for_button(&button, selected_text, cancel_rx).await?;
+                Ok(ToolbarButtonClickOutcome::DirectResult {
+                    title: button.title,
+                    text: extract_response_text(response)?,
+                })
+            }
         }
-        let response = host_capability::invoke_for_button(&button, selected_text).await?;
-        Ok(ToolbarButtonClickOutcome::DirectResult {
-            title: button.title,
-            text: extract_response_text(response)?,
-        })
+    }
+
+    pub(crate) async fn handle_toolbar_button_click(
+        &self,
+        app: &tauri::AppHandle,
+        button_id: &str,
+        selected_text: &str,
+    ) -> Result<ToolbarButtonClickOutcome, String> {
+        let CapabilityCall {
+            generation,
+            cancel_rx,
+        } = self.capability_calls.begin()?;
+        let outcome = self
+            .execute_toolbar_button_click(app, button_id, selected_text, cancel_rx)
+            .await;
+        self.capability_calls.finish(generation)?;
+        outcome
     }
 }
 
@@ -354,8 +508,7 @@ fn to_value(value: impl Serialize) -> Result<Value, String> {
 
 fn write_json(path: &std::path::Path, value: &impl Serialize) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("创建 Quick Bar 数据目录失败: {e}"))?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建 Quick Bar 数据目录失败: {e}"))?;
     }
     let payload = serde_json::to_string_pretty(value)
         .map_err(|e| format!("序列化 Quick Bar 数据失败: {e}"))?;
@@ -428,6 +581,125 @@ mod tests {
             },
         );
         assert!(matches!(command, ToolbarRuntimeCommand::None));
+    }
+
+    #[test]
+    fn newer_capability_call_cancels_previous_generation() {
+        let slot = CapabilityCallSlot::default();
+        let first = slot.begin().expect("启动代次 1 失败");
+        assert!(slot.is_current(first.generation));
+        let mut first_cancel = first.cancel_rx;
+        let second = slot.begin().expect("启动代次 2 失败");
+        assert!(
+            first_cancel.try_recv().is_ok(),
+            "代次 2 开始必须立即触发代次 1 的取消通道"
+        );
+        assert!(
+            !slot.is_current(first.generation),
+            "被覆盖的代次 1 不得再刷新结果窗"
+        );
+        assert!(
+            slot.is_current(second.generation),
+            "代次 2 必须是当前有效代次"
+        );
+        slot.finish(second.generation).expect("清理代次 2 失败");
+        assert!(
+            slot.is_current(second.generation),
+            "调用完成不得使其代次失效"
+        );
+    }
+
+    #[test]
+    fn concurrent_begin_keeps_single_consistent_current_generation() {
+        const WORKERS: usize = 16;
+        let slot = Arc::new(CapabilityCallSlot::default());
+        let barrier = Arc::new(std::sync::Barrier::new(WORKERS + 1));
+        let results = Arc::new(Mutex::new(Vec::new()));
+
+        std::thread::scope(|scope| {
+            for _ in 0..WORKERS {
+                let slot = Arc::clone(&slot);
+                let barrier = Arc::clone(&barrier);
+                let results = Arc::clone(&results);
+                scope.spawn(move || {
+                    let call = slot.begin().expect("并发启动能力调用失败");
+                    results
+                        .lock()
+                        .expect("锁定并发结果失败")
+                        .push((call.generation, call.cancel_rx));
+                    barrier.wait();
+                });
+            }
+            barrier.wait();
+        });
+
+        let calls = std::mem::take(&mut *results.lock().expect("锁定并发结果失败"));
+        assert_eq!(calls.len(), WORKERS);
+        let in_flight_generation = slot
+            .in_flight_generation()
+            .expect("读取在途代次失败")
+            .expect("并发结束后槽位必须保留唯一在途代次");
+        let current_generations: Vec<u64> = calls
+            .iter()
+            .map(|(generation, _)| *generation)
+            .filter(|generation| slot.is_current(*generation))
+            .collect();
+        assert_eq!(
+            current_generations,
+            vec![in_flight_generation],
+            "is_current 判定必须与槽位中的唯一有效代次严格一致"
+        );
+
+        let mut survivor = None;
+        for (generation, mut cancel_rx) in calls {
+            match cancel_rx.try_recv() {
+                Ok(()) => assert_ne!(
+                    generation, in_flight_generation,
+                    "最后留在槽位的代次不得收到取消信号"
+                ),
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    assert_eq!(
+                        generation, in_flight_generation,
+                        "未收到取消信号的代次必须就是槽位中的有效代次"
+                    );
+                    assert!(
+                        survivor.replace(generation).is_none(),
+                        "并发调用结束后只能有一个代次未收到取消信号"
+                    );
+                }
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    panic!("取消通道不得意外关闭");
+                }
+            }
+        }
+        assert_eq!(survivor, Some(in_flight_generation));
+    }
+
+    #[test]
+    fn cancel_in_flight_capability_signals_current_call_once() {
+        let state = QuickBarBackendState::default();
+        let call = state.capability_calls().begin().expect("启动能力调用失败");
+        let generation = call.generation;
+        let mut cancel_rx = call.cancel_rx;
+        assert!(state.capability_call_is_current(generation));
+        assert!(
+            state
+                .cancel_in_flight_capability()
+                .expect("取消在途能力调用失败"),
+            "存在在途调用时应报告已取消"
+        );
+        assert!(
+            cancel_rx.try_recv().is_ok(),
+            "关闭结果窗必须立即触达在途调用"
+        );
+        assert!(
+            !state.capability_call_is_current(generation),
+            "关闭结果窗取消后该代次必须过期，迟到的结果不得回写"
+        );
+        assert!(
+            !state.cancel_in_flight_capability().expect("重复取消应安全"),
+            "没有在途调用时取消必须是幂等空操作"
+        );
     }
 
     #[test]
