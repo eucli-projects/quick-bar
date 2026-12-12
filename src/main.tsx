@@ -1,9 +1,7 @@
 import * as React from 'react'
 import { createRoot } from 'react-dom/client'
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
-import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createDirectClient } from './directClient'
+import { hostWindow, invoke, listen } from './hostGateway'
 import { QuickBarTopbar, type QuickBarPage } from './QuickBarTopbar'
 import { SettingsPage, type SettingsTab } from './SettingsPage'
 import { CapabilityBrowser } from './CapabilityBrowser'
@@ -23,7 +21,6 @@ import type {
 import { DEFAULT_LAUNCH_INFO } from './types'
 import './styles.css'
 
-const appWindow = getCurrentWindow()
 const view = new URLSearchParams(window.location.search).get('view')
 document.body.dataset.quickbarView = view === 'result' ? 'result' : 'main'
 
@@ -228,10 +225,10 @@ function App() {
           if (nextPage === 'settings') setSettingsTab('overview')
           setPage(nextPage)
         }}
-        onStartDragging={() => appWindow.startDragging()}
+        onStartDragging={() => hostWindow.startDragging()}
         windowActions={{
-          minimize: () => appWindow.minimize(),
-          toggleMaximize: () => appWindow.toggleMaximize(),
+          minimize: () => hostWindow.minimize(),
+          toggleMaximize: () => hostWindow.toggleMaximize(),
           closeToTray: () => invoke<void>('hide_to_tray'),
         }}
       />

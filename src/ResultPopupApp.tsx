@@ -1,17 +1,12 @@
 import * as React from 'react'
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
-import { getCurrentWindow } from '@tauri-apps/api/window'
-import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { createDirectClient } from './directClient'
+import { hostWindow, invoke, listen, writeClipboardText } from './hostGateway'
 import {
   invokeCapability,
   queryCapabilityOptions,
   type HostCapabilityConfigField,
 } from './hostCapabilityClient'
 import type { ResultPopupPayload } from './types'
-
-const appWindow = getCurrentWindow()
 
 type ConfigSelection = Record<string, string>
 
@@ -192,7 +187,7 @@ export function ResultPopupApp() {
   const handleCopy = React.useCallback(async () => {
     if (!canCopy) return
     try {
-      await writeText(resultText)
+      await writeClipboardText(resultText)
       setCopyState('copied')
       window.setTimeout(() => setCopyState('idle'), 1400)
     } catch {
@@ -203,7 +198,7 @@ export function ResultPopupApp() {
   const handleStartDragging = React.useCallback((event: React.MouseEvent) => {
     if (event.button !== 0) return
     void invoke('quick_bar_result_drag_started')
-      .then(() => appWindow.startDragging())
+      .then(() => hostWindow.startDragging())
       .catch(() => {})
   }, [])
 

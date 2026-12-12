@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './hostGateway'
 import type { DirectClient } from './types'
 
 class QuickBarDirectClient implements DirectClient {

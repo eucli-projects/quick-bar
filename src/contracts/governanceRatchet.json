@@ -4,9 +4,7 @@
     "timer": 2
   },
   "tauriAdapterFiles": [
-    "src/directClient.ts",
-    "src/main.tsx",
-    "src/ResultPopupApp.tsx"
+    "src/hostGateway.ts"
   ],
   "useEffectOnlyFiles": [
     "src/ButtonManagerPage.tsx",
