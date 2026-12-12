@@ -48,11 +48,11 @@ export const SHORTCUT_FILE = 'quick-bar-shortcut.json'
 /** 故障样本子目录内的 SHA256 清单文件名。 */
 export const FAULT_DIGEST_FILE = 'sha256.json'
 
-/** 结果窗偏好边界阈值：与 result_window_preferences.rs 的 MIN_RESULT_* 对齐。 */
+/** 结果窗偏好尺寸阈值：与 result_window_preferences.rs 的 MIN_RESULT_* 对齐。 */
 export const MIN_RESULT_WIDTH = 320
 export const MIN_RESULT_HEIGHT = 220
 
-/** preferences 主题写入的合法窗口边界（x/y 在 ±50000 内，宽高不低于下限）。 */
+/** preferences 主题写入的合法窗口几何（x/y 在 ±50000 内，宽高不低于下限）。 */
 export const PREFERENCE_BOUNDS = Object.freeze({
   x: 160,
   y: 120,
