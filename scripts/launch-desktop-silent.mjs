@@ -7,6 +7,8 @@
  *      确保宿主进程绝不从源码仓路径启动；
  *   2. 在同目录写租约专属 launch.local.json，把实例名与数据目录钉死；
  *   3. 预先写入隔离配置（显示时机 shortcut、非冲突快捷键），保证绝不抢占宿主机热键；
+ *      若调用方设置 QUICK_BAR_TESTDATA_SEED_DIR，则在拉起应用前把种子目录的
+ *      data/ 与 config/ 合并进租约数据目录（测试数据验证专用，默认不启用）；
  *   4. 以 `--fw-launched --fw-action hide` 静默启动，并把 WebView2 调试端口、
  *      AppData 重定向与污染探针全部限制在租约目录内；
  *   5. 捕获 stdout 的 `fw-app-control-ready`，把控制端点落盘到租约临时目录；
@@ -28,6 +30,8 @@ const LAUNCH_INFO_FILE = 'launch-info.json'
 const DISPLAY_MODE_FILE = 'quick-bar-display-mode.json'
 const SHORTCUT_FILE = 'quick-bar-shortcut.json'
 const ISOLATED_SHORTCUT = 'Control+Alt+Shift+F12'
+const TESTDATA_SEED_ENV = 'QUICK_BAR_TESTDATA_SEED_DIR'
+const TESTDATA_SEED_SUBDIRS = ['data', 'config']
 const CLOSE_TIMEOUT_MS = 5_000
 const CLOSE_REQUEST_TIMEOUT_MS = 3_000
 
@@ -79,6 +83,38 @@ function writeIsolatedConfig(configDir) {
   if (!fs.existsSync(shortcutPath)) {
     writeJson(shortcutPath, { shortcut: ISOLATED_SHORTCUT })
   }
+}
+
+/**
+ * 可选测试数据种子：验证器设置 QUICK_BAR_TESTDATA_SEED_DIR 后，启动器在
+ * 写好隔离配置之后、拉起应用之前，把种子目录的 data/ 与 config/ 合并进租约数据目录。
+ * 只在显式设置时生效；日常启动与 verify-desktop-silent 完全不受影响。
+ */
+function applyTestdataSeed(seedDir, dataDir) {
+  const resolvedSeed = path.resolve(seedDir)
+  let stat
+  try {
+    stat = fs.statSync(resolvedSeed)
+  } catch {
+    throw new LauncherError(`测试数据种子目录不存在：${resolvedSeed}`)
+  }
+  if (!stat.isDirectory()) {
+    throw new LauncherError(`测试数据种子路径不是目录：${resolvedSeed}`)
+  }
+  const applied = []
+  for (const subdir of TESTDATA_SEED_SUBDIRS) {
+    const source = path.join(resolvedSeed, subdir)
+    if (!fs.existsSync(source)) continue
+    if (!fs.statSync(source).isDirectory()) {
+      throw new LauncherError(`测试数据种子子路径不是目录：${source}`)
+    }
+    fs.cpSync(source, path.join(dataDir, subdir), { recursive: true, force: true })
+    applied.push(subdir)
+  }
+  if (applied.length === 0) {
+    throw new LauncherError(`测试数据种子目录缺少 data/ 或 config/：${resolvedSeed}`)
+  }
+  return applied
 }
 
 function forwardLines(stream, prefix) {
@@ -149,6 +185,9 @@ async function main() {
   fs.copyFileSync(sourceBinary, appBinary)
   writeJson(path.join(appDir, LAUNCH_CONFIG_FILE), { instance, dataDir })
   writeIsolatedConfig(path.join(dataDir, 'config'))
+  const seedDirRaw = String(process.env[TESTDATA_SEED_ENV] || '').trim()
+  const seedDir = seedDirRaw ? path.resolve(seedDirRaw) : null
+  const seeded = seedDir ? applyTestdataSeed(seedDir, dataDir) : []
 
   // LOCALAPPDATA 是单实例状态目录的直接环境变量来源：重定向后该状态落在租约内，
   // 绝不写宿主机用户目录。（Tauri 的已知文件夹解析不读环境变量，配置隔离另由
@@ -199,6 +238,8 @@ async function main() {
       tempDir,
       localAppDataDir,
       poisonWebviewDir,
+      seedDir,
+      seeded,
       cdpPort,
       control: payload.control,
       startedAt: new Date().toISOString(),
@@ -227,6 +268,9 @@ async function main() {
   forwardLines(child.stderr, '[desktop:err]')
 
   console.log(`[launch-desktop-silent] started pid=${child.pid} app=${appDir} data=${dataDir} cdp=${cdpPort}`)
+  if (seedDir) {
+    console.log(`[launch-desktop-silent] seeded ${seeded.join('+')} from ${seedDir}`)
+  }
 
   const exitPromise = new Promise(resolve => {
     child.once('error', error => resolve({ code: null, error }))

@@ -37,6 +37,13 @@ node .dev-tools/general-verification-tools/verify-ui-property/run.mjs --seed 202
 # 真实静默桌面档：release 桌面副本 + WebView2 CDP + control_server
 node .dev-tools/general-verification-tools/verify-desktop-silent/run.mjs
 
+# 测试数据端到端验证：生成器自检 + showcase 实机装载 + faults 负向验证
+node .dev-tools/general-verification-tools/verify-testdata/run.mjs
+
+# 测试数据生成器能力清单与常用数据包
+node .dev-tools/eucli-testdata/cli.mjs list
+node .dev-tools/eucli-testdata/cli.mjs generate --out "$env:TEMP\qb-showcase" --preset showcase
+
 # 前端与构建脚本单测
 pnpm test
 pnpm run test:unit
@@ -58,9 +65,14 @@ node scripts/run-eucli-actions.mjs verify-unit
 ```
 
 - `verify-static`：`atom-static-lint` → `atom-secret-scan` → `atom-version-check`；
-- `verify-unit`：`atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-rust` → `atom-test-secret-scan`；
+- `verify-unit`：`atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-testdata` → `atom-test-rust` → `atom-test-secret-scan`；
+- `verify-fast`：`verify-static` → `atom-test-property` → `atom-ui-light`；
 - `verify-ui-fast`：`atom-ui-light` → `atom-ui-property`；
-- `verify-e2e`：`atom-ui-light` → `atom-desktop-silent`。
+- `verify-e2e`：`atom-ui-light` → `atom-desktop-silent`；
+- `verify-all`：`verify-static` → `verify-unit` → `verify-ui-fast` → `atom-inst-testdata` → `atom-desktop-silent`。
+
+测试数据生成器的目录与预设说明见 [.dev-tools/eucli-testdata/README.md](../.dev-tools/eucli-testdata/README.md)，
+端到端验证链路见 [verify-testdata/README.md](../.dev-tools/general-verification-tools/verify-testdata/README.md)。
 
 工具细节与读写范围见 [.dev-tools/general-verification-tools/README.md](../.dev-tools/general-verification-tools/README.md)。
 
