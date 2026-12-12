@@ -97,7 +97,7 @@ impl ToolbarLayout {
         let icon_size = dp_to_px(ICON_SIZE_DP, scale);
         // 按钮区宽度按「每格物理像素」累加，而不是先乘 dp 再统一取整：
         // 自定义 DPI（如 110%）下两者可能差 1-2px，统一累加才能保证
-        // button_rect / hit_test / surface_width 三者的边界完全一致。
+        // button_rect / hit_test / surface_width 三者的几何范围完全一致。
         let buttons_width = (button_count as u64)
             .saturating_mul(button_width as u64)
             .min(u32::MAX as u64) as u32;
