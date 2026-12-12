@@ -27,19 +27,6 @@ export function ButtonManagerPage({ client, onOpenCapabilities }: ButtonManagerP
   const [iconDrafts, setIconDrafts] = React.useState<Record<string, string>>({})
   const [editingIconButton, setEditingIconButton] = React.useState<RegistryButton | null>(null)
 
-  const refresh = React.useCallback(async () => {
-    setError(null)
-    setConfirmingDeleteId(null)
-    try {
-      const list = await fetchRegistryButtons(client)
-      setButtons(list)
-      setTitleDrafts(titleDraftsFromButtons(list))
-      setIconDrafts(iconDraftsFromButtons(list))
-    } catch (e) {
-      setError(errorMessage(e, '读取按钮列表失败'))
-    }
-  }, [client])
-
   React.useEffect(() => {
     let cancelled = false
     setError(null)
