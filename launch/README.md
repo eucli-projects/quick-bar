@@ -42,6 +42,11 @@ eucli-inst run --repo . --manifest launch/eucli-inst-desktop.toml `
   --var app_binary=<quick-bar.exe 的绝对路径> -- node <验证器>
 ```
 
+测试数据验证器通过 `--profile testdata --var testdata_seed_dir=<包含 data/ 与 config/ 的目录>`
+应用清单画像；画像把 `QUICK_BAR_TESTDATA_SEED_DIR` 注入启动器，启动器会在写好隔离配置后、
+拉起应用前把该目录合并进租约数据目录，用于 `showcase` / `faults` 数据装载。
+该画像默认不应用，日常启动与 `verify-desktop-silent` 完全不受影响。
+
 两档清单由 `.dev-tools/general-verification-tools/verify-ui-light/run.mjs` 与
 `verify-desktop-silent/run.mjs` 自动调用；日常无需手工执行。验证入口与前置条件见
 [docs/development.md](../docs/development.md)。

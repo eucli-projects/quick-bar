@@ -22,3 +22,9 @@ ready = { http = "http://127.0.0.1:{{port.cdp}}/json/version", timeout_ms = 6000
 [protect]
 paths = ["data", "webview2"]
 git_clean = true
+
+# 测试数据验证画像：仅 verify-testdata 通过 `--profile testdata` 应用，
+# 把测试数据种子目录注入启动器；日常静默验证不应用该画像。
+[profile.testdata]
+[profile.testdata.env]
+QUICK_BAR_TESTDATA_SEED_DIR = "{{var.testdata_seed_dir}}"
