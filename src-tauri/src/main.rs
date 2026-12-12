@@ -13,6 +13,8 @@ mod shortcut;
 mod shutdown;
 mod single_instance;
 mod standalone_tray;
+#[cfg(test)]
+mod test_support;
 mod toolbar_display;
 mod toolbar_window;
 

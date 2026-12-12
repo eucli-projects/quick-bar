@@ -167,19 +167,6 @@ mod tests {
         }
     }
 
-    fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-        let entries = fs::read_dir(dir)
-            .unwrap_or_else(|e| panic!("读取源码目录 {} 失败: {e}", dir.display()));
-        for entry in entries {
-            let path = entry.expect("读取目录项失败").path();
-            if path.is_dir() {
-                collect_rs_files(&path, out);
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
-                out.push(path);
-            }
-        }
-    }
-
     #[test]
     fn missing_file_means_default_launch() {
         let dir = std::env::temp_dir().join("launch-config-missing-probe");
@@ -251,7 +238,7 @@ mod tests {
     fn production_rust_sources_never_set_webview2_user_data_folder_env() {
         let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
-        collect_rs_files(&src_dir, &mut files);
+        crate::test_support::collect_rs_files(&src_dir, &mut files);
         assert!(!files.is_empty(), "应至少扫描到一个 Rust 源文件");
 
         for file in files {

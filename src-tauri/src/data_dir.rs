@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
 const CONFIG_FILE: &str = "quick-bar-data-dir.json";
+const CONFIG_DIR_NAME: &str = "config";
 const WRITE_TEST_FILE: &str = ".fw-quick-bar-write-test";
 
 #[derive(Clone, Serialize)]
@@ -24,6 +25,32 @@ struct DataDirConfig {
 
 pub(crate) fn default_data_dir() -> Result<PathBuf, String> {
     crate::app_layout::default_data_dir()
+}
+
+/// 实例配置目录的唯一裁定点。
+///
+/// `launch.local.json` 指定 `dataDir` 时，所有实例级 JSON 配置必须落在
+/// `<dataDir>/config`，绝不读写宿主机 `%APPDATA%`；未指定时保持系统默认的
+/// App 配置目录，正式态行为不变。
+pub(crate) fn resolve_config_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    resolve_config_dir_with_override(
+        crate::launch_config::current().data_dir_override(),
+        || {
+            app.path()
+                .app_config_dir()
+                .map_err(|e| format!("读取 App 配置目录失败: {e}"))
+        },
+    )
+}
+
+fn resolve_config_dir_with_override(
+    override_root: Option<&Path>,
+    default_config_dir: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
+    match override_root {
+        Some(root) => Ok(root.join(CONFIG_DIR_NAME)),
+        None => default_config_dir(),
+    }
 }
 
 pub(crate) fn resolve_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -111,4 +138,79 @@ fn data_dir_config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .app_config_dir()
         .map(|dir| dir.join(CONFIG_FILE))
         .map_err(|e| format!("读取 App 配置目录失败: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use super::resolve_config_dir_with_override;
+    use crate::test_support::collect_rs_files;
+
+    const CONFIG_MODULES: [&str; 3] = [
+        "toolbar_display.rs",
+        "result_window_preferences.rs",
+        "shortcut.rs",
+    ];
+
+    /// 截取 `config_path` 函数体：测试代码不定义同名函数，因此这段必然来自生产段。
+    fn config_path_body(source: &str) -> &str {
+        let start = source
+            .find("fn config_path(")
+            .expect("缺少 config_path 函数");
+        let rest = &source[start..];
+        let end = rest.find("\n}").map(|index| index + 2).unwrap_or(rest.len());
+        &rest[..end]
+    }
+
+    #[test]
+    fn data_dir_override_routes_config_into_instance_root() {
+        let root = PathBuf::from("lease-root").join("011-fix");
+        let resolved = resolve_config_dir_with_override(Some(&root), || {
+            panic!("存在 dataDir 覆盖时不得回退到系统默认配置目录")
+        })
+        .unwrap();
+        assert_eq!(resolved, root.join("config"));
+    }
+
+    #[test]
+    fn no_override_keeps_default_app_config_dir() {
+        let expected = PathBuf::from("default-config-dir");
+        let resolved = resolve_config_dir_with_override(None, || Ok(expected.clone())).unwrap();
+        assert_eq!(resolved, expected);
+        assert!(
+            resolve_config_dir_with_override(None, || Err("默认目录不可用".to_string())).is_err()
+        );
+    }
+
+    #[test]
+    fn production_sources_never_read_app_config_dir_directly() {
+        let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_rs_files(&src_dir, &mut files);
+        assert!(!files.is_empty(), "应至少扫描到一个 Rust 源文件");
+
+        for file in &files {
+            if file.file_name().and_then(|name| name.to_str()) == Some("data_dir.rs") {
+                continue;
+            }
+            let content = fs::read_to_string(file)
+                .unwrap_or_else(|e| panic!("读取源文件 {} 失败: {e}", file.display()));
+            assert!(
+                !content.contains("app_config_dir"),
+                "{} 必须经由 data_dir::resolve_config_dir 解析配置目录",
+                file.display()
+            );
+        }
+
+        for module in CONFIG_MODULES {
+            let source = fs::read_to_string(src_dir.join(module))
+                .unwrap_or_else(|e| panic!("读取 {module} 失败: {e}"));
+            assert!(
+                config_path_body(&source).contains("data_dir::resolve_config_dir"),
+                "{module} 的 config_path 必须经由 data_dir::resolve_config_dir 解析配置目录"
+            );
+        }
+    }
 }

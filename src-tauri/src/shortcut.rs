@@ -3,7 +3,6 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use tauri::Manager;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::{
@@ -270,10 +269,7 @@ fn save_shortcut(app: &tauri::AppHandle, shortcut: &str) -> Result<(), String> {
 }
 
 fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .app_config_dir()
-        .map(|dir| dir.join(CONFIG_FILE))
-        .map_err(|e| format!("读取 App 配置目录失败: {e}"))
+    Ok(crate::data_dir::resolve_config_dir(app)?.join(CONFIG_FILE))
 }
 
 #[cfg(test)]
