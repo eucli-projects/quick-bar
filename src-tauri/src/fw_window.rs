@@ -1,10 +1,14 @@
 use std::io::Write;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
+use tauri::{
+    Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
 
 const FOCUS_HIDE_DELAY_MS: u64 = 120;
 const BOUNDS_REPORT_DELAY_MS: u64 = 350;
@@ -53,6 +57,30 @@ pub(crate) struct FwWindowState {
 struct WindowBounds {
     position: PhysicalPosition<i32>,
     size: PhysicalSize<u32>,
+}
+
+pub(crate) fn create_main_window(
+    app: &tauri::AppHandle,
+    data_directory: Option<&Path>,
+) -> Result<WebviewWindow, String> {
+    if let Some(window) = app.get_webview_window("main") {
+        return Ok(window);
+    }
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .ok_or_else(|| "应用配置中未找到 main 主窗口定义".to_string())?;
+    let mut builder = WebviewWindowBuilder::from_config(app, config)
+        .map_err(|e| format!("初始化主窗口配置失败: {e}"))?;
+    if let Some(dir) = data_directory {
+        builder = builder.data_directory(dir.to_path_buf());
+    }
+    builder
+        .build()
+        .map_err(|e| format!("创建主窗口失败: {e}"))
 }
 
 pub(crate) fn parse_fw_args() -> FwArgs {
@@ -463,4 +491,31 @@ fn write_stdout_json_line(value: serde_json::Value) {
     let mut out = std::io::stdout();
     let _ = writeln!(out, "{}", value);
     let _ = out.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    #[test]
+    fn tauri_configs_defer_main_window_creation() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for file_name in ["tauri.conf.json", "tauri.conf.dev.json"] {
+            let path = manifest_dir.join(file_name);
+            let raw = fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("读取 {} 失败: {e}", path.display()));
+            let json: serde_json::Value = serde_json::from_str(&raw)
+                .unwrap_or_else(|e| panic!("解析 {} 失败: {e}", path.display()));
+            let main_window = json["app"]["windows"]
+                .as_array()
+                .and_then(|windows| windows.iter().find(|window| window["label"] == "main"))
+                .unwrap_or_else(|| panic!("{file_name} 缺少 label=\"main\" 的主窗口配置"));
+            assert_eq!(
+                main_window["create"],
+                serde_json::Value::Bool(false),
+                "{file_name} 的 main 窗口必须设置 create=false 以便启动时显式传入 data_directory"
+            );
+        }
+    }
 }
