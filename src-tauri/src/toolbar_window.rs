@@ -67,6 +67,14 @@ struct ToolbarContext {
     anchor_y: i32,
 }
 
+/// 一次原生浮动条按钮点击的完整输入。
+struct ToolbarButtonClick {
+    button_id: String,
+    selected_text: String,
+    anchor_x: i32,
+    anchor_y: i32,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ResultPayload {
@@ -430,6 +438,12 @@ fn toolbar_event_handler(
             anchor_x,
             anchor_y,
         } = event;
+        let click = ToolbarButtonClick {
+            button_id,
+            selected_text,
+            anchor_x,
+            anchor_y,
+        };
         let Some(state) = state.upgrade() else {
             return;
         };
@@ -442,10 +456,7 @@ fn toolbar_event_handler(
                 &state,
                 &backend_state,
                 &preferences_state,
-                button_id,
-                selected_text,
-                anchor_x,
-                anchor_y,
+                click,
             )
             .await
             {
@@ -460,11 +471,14 @@ async fn handle_native_toolbar_button_click(
     state: &Arc<ToolbarState>,
     backend_state: &QuickBarBackendState,
     preferences_state: &Arc<ResultWindowPreferencesState>,
-    button_id: String,
-    selected_text: String,
-    anchor_x: i32,
-    anchor_y: i32,
+    click: ToolbarButtonClick,
 ) -> Result<(), String> {
+    let ToolbarButtonClick {
+        button_id,
+        selected_text,
+        anchor_x,
+        anchor_y,
+    } = click;
     let cached_title = state.cached_button_title(&button_id)?.unwrap_or_default();
     state.set_active_context(ToolbarContext {
         selected_text,
@@ -1120,7 +1134,9 @@ mod tests {
         assert_eq!(bitmap.premultiplied_rgba.len(), 20 * 20 * 4);
         assert!(bitmap
             .premultiplied_rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|pixel| pixel[3] > 0));
     }
 

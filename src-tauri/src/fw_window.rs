@@ -297,11 +297,11 @@ pub(crate) fn complete_app_ready(
     match action.as_str() {
         "hide" => Ok(()),
         "close" => {
-            request_shutdown(&window, &state);
+            request_shutdown(&window, state);
             Ok(())
         }
         _ => {
-            show_and_focus(&window, &state);
+            show_and_focus(&window, state);
             Ok(())
         }
     }

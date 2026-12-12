@@ -573,14 +573,16 @@ mod imp {
                 }
 
                 let result = (|| -> Result<(), String> {
-                    let mut info = BITMAPINFO::default();
-                    info.bmiHeader = BITMAPINFOHEADER {
-                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                        biWidth: width as i32,
-                        biHeight: -(height as i32),
-                        biPlanes: 1,
-                        biBitCount: 32,
-                        biCompression: BI_RGB.0,
+                    let info = BITMAPINFO {
+                        bmiHeader: BITMAPINFOHEADER {
+                            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                            biWidth: width as i32,
+                            biHeight: -(height as i32),
+                            biPlanes: 1,
+                            biBitCount: 32,
+                            biCompression: BI_RGB.0,
+                            ..Default::default()
+                        },
                         ..Default::default()
                     };
                     let mut bits: *mut core::ffi::c_void = ptr::null_mut();
@@ -970,7 +972,7 @@ mod imp {
             ToolbarButtonItem {
                 id: format!("btn-{index}"),
                 title: format!("按钮 {index}"),
-                icon: if index % 2 == 0 {
+                icon: if index.is_multiple_of(2) {
                     "sparkles".to_string()
                 } else {
                     "translate".to_string()
