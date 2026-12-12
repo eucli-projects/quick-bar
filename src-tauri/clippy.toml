@@ -1,0 +1,6 @@
+# quick-bar 统一 Rust 静态检查阈值（主 crate 与 3 个内建 crate 保持一致）。
+# 仅收敛默认 Clippy 复杂度门禁的可读性阈值，不额外启用 lint 组。
+too-many-arguments-threshold = 7
+type-complexity-threshold = 250
+too-many-lines-threshold = 120
+cognitive-complexity-threshold = 25

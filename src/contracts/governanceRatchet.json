@@ -1,0 +1,23 @@
+{
+  "baselineCalls": {
+    "useEffect": 15,
+    "timer": 2
+  },
+  "tauriAdapterFiles": [
+    "src/directClient.ts",
+    "src/main.tsx",
+    "src/ResultPopupApp.tsx"
+  ],
+  "useEffectOnlyFiles": [
+    "src/ButtonManagerPage.tsx",
+    "src/CapabilityBrowser.tsx",
+    "src/main.tsx",
+    "src/SettingsPage.tsx"
+  ],
+  "useEffectAndTimerFiles": [
+    "src/ResultPopupApp.tsx"
+  ],
+  "timerOnlyFiles": [
+    "src/components/SettingsTabs.tsx"
+  ]
+}

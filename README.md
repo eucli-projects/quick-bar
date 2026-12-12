@@ -13,4 +13,13 @@ Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 +
 | [文档总索引](docs/README.md) | 专题文档入口（本地开发、构建与测试验证） | 准备本地启动、构建、打包或跑测试时 |
 | [开发配置 (`dev/`)](dev/README.md) | 本机编译产物与发版包输出目录覆盖规则 | 需要把构建/打包输出改到自定义目录时 |
 | [启动配置 (`launch/`)](launch/README.md) | 多实例隔离标识、数据目录与开发服务器端口配置 | 本机多分支或同时运行多份实例时 |
-| [开发工具 (`.dev-tools/`)](.dev-tools/README.md) | 仓内分支适配器配置说明 | 调整开分支自动生成规则时 |
+| [开发工具 (`.dev-tools/`)](.dev-tools/README.md) | 静态检查、静态密钥扫描等验证原子与分支适配器配置 | 执行验证门禁或调整开分支自动生成规则时 |
+
+## 质量门禁
+
+```powershell
+node scripts/run-eucli-actions.mjs verify-static  # 静态检查 + 密钥扫描 + 版本一致性
+node scripts/run-eucli-actions.mjs verify-unit    # 前端/构建脚本单测 + 4 crate Rust 测试 + 密钥扫描单测
+```
+
+命令与原子说明见 [通用验证原子](.dev-tools/general-verification-tools/README.md)。

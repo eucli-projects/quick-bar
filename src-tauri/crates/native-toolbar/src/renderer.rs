@@ -29,11 +29,13 @@ const SHADOW_BLUR_RADIUS_DP: f32 = 3.0;
 /// required by Win32 `UpdateLayeredWindow` with `AC_SRC_ALPHA`.
 pub fn premultiplied_rgba_to_bgra(rgba: &[u8]) -> Vec<u8> {
     assert!(
-        rgba.len() % 4 == 0,
+        rgba.len().is_multiple_of(4),
         "premultiplied RGBA buffer length must be a multiple of 4"
     );
     let mut bgra = vec![0u8; rgba.len()];
-    for (source, target) in rgba.chunks_exact(4).zip(bgra.chunks_exact_mut(4)) {
+    let (sources, _) = rgba.as_chunks::<4>();
+    let (targets, _) = bgra.as_chunks_mut::<4>();
+    for (source, target) in sources.iter().zip(targets.iter_mut()) {
         target[0] = source[2];
         target[1] = source[1];
         target[2] = source[0];
@@ -325,14 +327,16 @@ fn draw_empty_state_text(pixmap: &mut Pixmap, layout: &ToolbarLayout) {
         if dc.0.is_null() {
             return;
         }
-        let mut bitmap_info = BITMAPINFO::default();
-        bitmap_info.bmiHeader = BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width,
-            biHeight: -height,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
+        let bitmap_info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let mut bits: *mut core::ffi::c_void = ptr::null_mut();
