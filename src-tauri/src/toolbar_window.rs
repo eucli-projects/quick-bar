@@ -15,8 +15,8 @@ use tokio::sync::Notify;
 
 use crate::{
     quick_bar_backend::{
-        QuickBarBackendState, ToolbarButtonClickOutcome, ToolbarExternalAction,
-        ToolbarRuntimeCommand, ToolbarRuntimeFacts,
+        CapabilityCall, CapabilityCallSlot, QuickBarBackendState, ToolbarButtonClickOutcome,
+        ToolbarExternalAction, ToolbarRuntimeCommand, ToolbarRuntimeFacts,
     },
     result_window_preferences::{
         self, ResultWindowCloseMode, ResultWindowDisplayMode, ResultWindowPreferencesState,
@@ -150,6 +150,7 @@ pub(crate) struct ToolbarState {
     result_ready_notify: Notify,
     cached_buttons: Mutex<Option<Vec<ToolbarButtonItem>>>,
     native_toolbar: Mutex<Option<Arc<NativeToolbarController>>>,
+    capability_calls: Mutex<Option<Arc<CapabilityCallSlot>>>,
 }
 
 impl Default for ToolbarState {
@@ -162,6 +163,7 @@ impl Default for ToolbarState {
             result_ready_notify: Notify::new(),
             cached_buttons: Mutex::new(None),
             native_toolbar: Mutex::new(None),
+            capability_calls: Mutex::new(None),
         }
     }
 }
@@ -332,7 +334,26 @@ impl ToolbarState {
         Ok(())
     }
 
+    fn set_capability_calls(&self, calls: Arc<CapabilityCallSlot>) -> Result<(), String> {
+        let mut current = self
+            .capability_calls
+            .lock()
+            .map_err(|_| "Quick Bar 在途能力调用状态锁定失败".to_string())?;
+        *current = Some(calls);
+        Ok(())
+    }
+
     pub(crate) fn shutdown(&self) {
+        let capability_calls = self
+            .capability_calls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(calls) = capability_calls {
+            if let Err(error) = calls.cancel_in_flight() {
+                log_window_warning("取消在途能力调用失败", error);
+            }
+        }
         let controller = self
             .native_toolbar
             .lock()
@@ -354,6 +375,7 @@ pub(crate) fn install(
     if state.native_toolbar()?.is_some() {
         return Err("原生浮动条已初始化".to_string());
     }
+    let capability_calls = backend_state.capability_calls();
     let controller = NativeToolbarController::new(
         Arc::new(LucideAdapter(lucide_icons::LucideIconRasterizer::new())),
         toolbar_event_handler(
@@ -364,6 +386,7 @@ pub(crate) fn install(
         ),
     )?;
     state.set_native_toolbar(Arc::new(controller))?;
+    state.set_capability_calls(capability_calls)?;
     refresh_cached_buttons(app, state)
 }
 
@@ -452,9 +475,15 @@ async fn handle_native_toolbar_button_click(
         .active_context()?
         .map(|context| context.selected_text)
         .ok_or_else(|| "Quick Bar 缺少划词上下文，无法调用能力".to_string())?;
-    if let Err(error) =
-        show_result_popup(app, state, preferences_state, cached_title.clone()).await
+    // 新点击立即取消上一次在途调用，并在结果窗准备期间就持有可取消代次：
+    // 用户在准备阶段关闭结果窗时，后续能力请求不得再启动。
+    let CapabilityCall {
+        generation,
+        cancel_rx,
+    } = backend_state.begin_capability_call()?;
+    if let Err(error) = show_result_popup(app, state, preferences_state, cached_title.clone()).await
     {
+        let _ = backend_state.finish_capability_call(generation);
         if let Err(hide_error) = hide_toolbar(state) {
             eprintln!("[quick-bar] {hide_error}");
         }
@@ -465,11 +494,20 @@ async fn handle_native_toolbar_button_click(
     } else {
         cached_title
     };
+    if !backend_state.capability_call_is_current(generation) {
+        backend_state.finish_capability_call(generation)?;
+        return Ok(());
+    }
 
-    match backend_state
-        .handle_toolbar_button_click(app, &button_id, &selected_text)
-        .await
-    {
+    let outcome = backend_state
+        .execute_toolbar_button_click(app, &button_id, &selected_text, cancel_rx)
+        .await;
+    let is_current = backend_state.capability_call_is_current(generation);
+    backend_state.finish_capability_call(generation)?;
+    if !is_current {
+        return Ok(());
+    }
+    match outcome {
         Ok(ToolbarButtonClickOutcome::DirectResult { title, text }) => {
             update_result_payload(app, state, ResultPayload::done(title, text))
         }
@@ -684,6 +722,9 @@ pub(crate) fn hide_toolbar(state: &ToolbarState) -> Result<(), String> {
 }
 
 fn hide_result_popup(app: &tauri::AppHandle) -> Result<(), String> {
+    app.state::<Arc<QuickBarBackendState>>()
+        .inner()
+        .cancel_in_flight_capability()?;
     if let Some(window) = app.get_webview_window(RESULT_LABEL) {
         set_result_visibility(&window, false);
         if let Err(error) = window.set_ignore_cursor_events(true) {
