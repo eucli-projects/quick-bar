@@ -139,6 +139,8 @@ mod tests {
     use std::ffi::OsString;
     use std::sync::Mutex;
 
+    use proptest::prelude::*;
+
     use super::*;
 
     const BASE: &str = "com.fastwindow.quickbar";
@@ -232,6 +234,117 @@ mod tests {
         assert_eq!(std::env::var_os(WEBVIEW2_USER_DATA_FOLDER_ENV), None);
 
         let _ = fs::remove_dir_all(&instance_root);
+    }
+
+    fn valid_instance_strategy() -> impl Strategy<Value = String> {
+        (
+            prop::sample::select(vec!['a', 'Z', '0', '9']),
+            prop::collection::vec(
+                prop::sample::select(vec!['a', 'B', '0', '.', '_', '-']),
+                0..32,
+            ),
+        )
+            .prop_map(|(first, rest)| std::iter::once(first).chain(rest).collect())
+    }
+
+    fn invalid_instance_strategy() -> impl Strategy<Value = String> {
+        prop_oneof![
+            prop::sample::select(vec![
+                "",
+                " ",
+                ".abc",
+                "-abc",
+                "_abc",
+                "a b",
+                "a/b",
+                "a\\b",
+                "a:b",
+            ])
+            .prop_map(str::to_string),
+            any::<String>().prop_map(|suffix| format!("a b{suffix}")),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        #[test]
+        fn random_invalid_json_returns_err(suffix in any::<String>()) {
+            let text = format!("{{invalid-json:{suffix}");
+            prop_assert!(parse(&text).is_err());
+        }
+
+        #[test]
+        fn unknown_keys_are_rejected(key in any::<String>()) {
+            prop_assume!(!matches!(key.as_str(), "instance" | "dataDir" | "devServerPort"));
+            let mut object = serde_json::Map::new();
+            object.insert(key.clone(), serde_json::json!(1));
+            let text = serde_json::Value::Object(object).to_string();
+            prop_assert!(
+                parse(&text).is_err(),
+                "未知键必须拒绝: {key:?}"
+            );
+        }
+
+        #[test]
+        fn relative_data_dir_is_rejected(
+            dir in prop::sample::select(vec![
+                "relative/path",
+                "./nested",
+                "../prod",
+                "foo\\bar",
+                "C:relative",
+                " ",
+            ]),
+        ) {
+            let text = serde_json::json!({ "dataDir": dir }).to_string();
+            prop_assert!(
+                parse(&text).is_err(),
+                "相对 dataDir 必须拒绝: {dir:?}"
+            );
+        }
+
+        #[test]
+        fn invalid_instances_are_rejected(instance in invalid_instance_strategy()) {
+            let text = serde_json::json!({ "instance": instance }).to_string();
+            prop_assert!(
+                parse(&text).is_err(),
+                "非法 instance 必须拒绝: {instance:?}"
+            );
+        }
+
+        #[test]
+        fn valid_instances_are_trimmed_and_extend_identifier(instance in valid_instance_strategy()) {
+            let text = serde_json::json!({ "instance": format!("  {instance}  ") }).to_string();
+            let config = parse(&text).unwrap();
+            prop_assert_eq!(
+                config.desktop_identifier(BASE),
+                format!("{BASE}.{instance}")
+            );
+        }
+
+        #[test]
+        fn dev_server_port_zero_is_rejected_and_nonzero_is_accepted(port in any::<u16>()) {
+            let zero = parse(r#"{ "devServerPort": 0 }"#);
+            prop_assert!(zero.is_err());
+            if port > 0 {
+                let text = serde_json::json!({ "devServerPort": port }).to_string();
+                prop_assert!(parse(&text).is_ok());
+            }
+        }
+
+        #[test]
+        fn absolute_data_dir_is_accepted(suffix in any::<String>()) {
+            if !cfg!(windows) {
+                return Ok(());
+            }
+            let raw = format!(" C:/{suffix} ");
+            let text = serde_json::json!({ "dataDir": raw }).to_string();
+            let config = parse(&text).unwrap();
+            // 解析器会 trim 整个路径；Unicode 空白后缀也必须按同一口径比较。
+            let expected = PathBuf::from(raw.trim());
+            prop_assert_eq!(config.data_dir_override(), Some(expected.as_path()));
+        }
     }
 
     #[test]

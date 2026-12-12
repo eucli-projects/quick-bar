@@ -24,3 +24,6 @@ time = { version = "0.3", features = ["formatting"] }
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+proptest = "1.12.0"

@@ -1,9 +1,9 @@
 import * as React from 'react'
 import { Shuffle } from 'lucide-react'
 import {
-  BUTTON_ICON_NAMES,
   BUTTON_ICON_TOTAL,
   ButtonIconGlyph,
+  filterButtonIconNames,
   type ButtonIconId,
   resolveButtonIconId,
 } from './buttonIcons'
@@ -24,10 +24,7 @@ export function ButtonIconPicker(props: ButtonIconPickerProps) {
   const searchInputId = React.useId()
   const [searchText, setSearchText] = React.useState('')
   const deferredSearchText = React.useDeferredValue(searchText)
-  const iconQuery = deferredSearchText.trim().toLowerCase()
-  const visibleIconNames = iconQuery
-    ? BUTTON_ICON_NAMES.filter(iconName => iconName.includes(iconQuery))
-    : BUTTON_ICON_NAMES
+  const visibleIconNames = filterButtonIconNames(deferredSearchText)
 
   return (
     <section className="quickbar-icon-picker" aria-label={title}>

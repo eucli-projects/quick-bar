@@ -283,3 +283,106 @@ fn is_valid_bounds(bounds: &ResultWindowBounds) -> bool {
 fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(crate::data_dir::resolve_config_dir(app)?.join(CONFIG_FILE))
 }
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn display_mode_strategy() -> impl Strategy<Value = ResultWindowDisplayMode> {
+        prop_oneof![
+            Just(ResultWindowDisplayMode::NearSelection),
+            Just(ResultWindowDisplayMode::Fixed),
+        ]
+    }
+
+    fn close_mode_strategy() -> impl Strategy<Value = ResultWindowCloseMode> {
+        prop_oneof![
+            Just(ResultWindowCloseMode::Manual),
+            Just(ResultWindowCloseMode::HideOnBlur),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        #[test]
+        fn display_mode_roundtrips_through_text(mode in display_mode_strategy()) {
+            let text = mode.as_str();
+            prop_assert_eq!(ResultWindowDisplayMode::parse(text).unwrap(), mode);
+            prop_assert_eq!(
+                ResultWindowDisplayMode::parse(&format!("  {text}  ")).unwrap(),
+                mode
+            );
+        }
+
+        #[test]
+        fn close_mode_roundtrips_through_text(mode in close_mode_strategy()) {
+            let text = mode.as_str();
+            prop_assert_eq!(ResultWindowCloseMode::parse(text).unwrap(), mode);
+            prop_assert_eq!(
+                ResultWindowCloseMode::parse(&format!("\t{text}\n")).unwrap(),
+                mode
+            );
+        }
+
+        #[test]
+        fn display_mode_parser_accepts_only_declared_literals(raw in any::<String>()) {
+            let trimmed = raw.trim();
+            match ResultWindowDisplayMode::parse(&raw) {
+                Ok(mode) => {
+                    prop_assert!(matches!(trimmed, "near-selection" | "fixed"));
+                    prop_assert_eq!(mode.as_str(), trimmed);
+                }
+                Err(_) => prop_assert!(!matches!(trimmed, "near-selection" | "fixed")),
+            }
+        }
+
+        #[test]
+        fn close_mode_parser_accepts_only_declared_literals(raw in any::<String>()) {
+            let trimmed = raw.trim();
+            match ResultWindowCloseMode::parse(&raw) {
+                Ok(mode) => {
+                    prop_assert!(matches!(trimmed, "manual" | "hide-on-blur"));
+                    prop_assert_eq!(mode.as_str(), trimmed);
+                }
+                Err(_) => prop_assert!(!matches!(trimmed, "manual" | "hide-on-blur")),
+            }
+        }
+
+        #[test]
+        fn bounds_validity_matches_declared_thresholds(
+            x in any::<i32>(),
+            y in any::<i32>(),
+            width in any::<u32>(),
+            height in any::<u32>(),
+        ) {
+            let bounds = ResultWindowBounds { x, y, width, height };
+            let expected = width >= MIN_RESULT_WIDTH
+                && height >= MIN_RESULT_HEIGHT
+                && x > -50_000
+                && y > -50_000
+                && x < 50_000
+                && y < 50_000;
+            prop_assert_eq!(is_valid_bounds(&bounds), expected);
+        }
+
+        #[test]
+        fn valid_bounds_survive_json_roundtrip(
+            x in -49_999i32..49_999,
+            y in -49_999i32..49_999,
+            width in MIN_RESULT_WIDTH..=10_000u32,
+            height in MIN_RESULT_HEIGHT..=10_000u32,
+        ) {
+            let bounds = ResultWindowBounds { x, y, width, height };
+            prop_assert!(is_valid_bounds(&bounds));
+            let text = serde_json::to_string(&bounds).unwrap();
+            let parsed: ResultWindowBounds = serde_json::from_str(&text).unwrap();
+            prop_assert_eq!(parsed.x, bounds.x);
+            prop_assert_eq!(parsed.y, bounds.y);
+            prop_assert_eq!(parsed.width, bounds.width);
+            prop_assert_eq!(parsed.height, bounds.height);
+        }
+    }
+}

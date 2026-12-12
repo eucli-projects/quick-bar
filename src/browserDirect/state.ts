@@ -158,10 +158,14 @@ export class BrowserDirectState {
       case 'set_quick_bar_display_mode':
         this.displayMode = parseDisplayMode(args.mode)
         return this.displayModeStatus()
-      case 'set_quick_bar_result_window_preferences':
-        this.resultWindowDisplayMode = parseResultWindowDisplayMode(args.displayMode)
-        this.resultWindowCloseMode = parseResultWindowCloseMode(args.closeMode)
+      case 'set_quick_bar_result_window_preferences': {
+        // 先解析全部字段再落状态：任一非法值都必须保持旧状态不变。
+        const displayMode = parseResultWindowDisplayMode(args.displayMode)
+        const closeMode = parseResultWindowCloseMode(args.closeMode)
+        this.resultWindowDisplayMode = displayMode
+        this.resultWindowCloseMode = closeMode
         return this.preferencesStatus()
+      }
       case 'quick_bar_backend_request':
         return this.dispatchBackend(String(args.method ?? ''), asRecord(args.params))
       case 'quick_bar_result_payload':

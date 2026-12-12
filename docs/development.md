@@ -31,15 +31,21 @@ node .dev-tools/general-verification-tools/verify-secret-scan/run.mjs
 # 轻量界面直连档：Vite 浏览器直连 + 无头浏览器，验证主管理视图与结果弹窗
 node .dev-tools/general-verification-tools/verify-ui-light/run.mjs
 
+# 固定种子 UI 状态机探索：覆盖计划 + 随机动作，每步断言非白屏与 0 console/page 错误
+node .dev-tools/general-verification-tools/verify-ui-property/run.mjs --seed 20261212 --steps 30
+
 # 真实静默桌面档：release 桌面副本 + WebView2 CDP + control_server
 node .dev-tools/general-verification-tools/verify-desktop-silent/run.mjs
 
 # 前端与构建脚本单测
 pnpm test
 pnpm run test:unit
+
+# TS 属性测试（fast-check）：默认种子 20261212，可用 QUICK_BAR_PROPERTY_SEED 覆写
+pnpm run test:property
 ```
 
-两档实机验证都通过本机运行中的 `eucli-inst-server` 申请隔离租约，分配独立端口与临时目录，
+实机验证均通过本机运行中的 `eucli-inst-server` 申请隔离租约，分配独立端口与临时目录，
 运行前后核验源码工作区不变；桌面档会按需构建 release 产物（深工作树下自动改道短路径
 `CARGO_TARGET_DIR`）。前置条件：已执行 `pnpm install`，本机有可用的 Edge/Chrome，
 且 `eucli-inst ping` 连通。浏览器路径可用 `QUICK_BAR_CDP_BROWSER` 显式指定。
@@ -52,10 +58,11 @@ node scripts/run-eucli-actions.mjs verify-unit
 ```
 
 - `verify-static`：`atom-static-lint` → `atom-secret-scan` → `atom-version-check`；
-- `verify-unit`：`atom-test-build` → `atom-test-unit` → `atom-test-rust` → `atom-test-secret-scan`；
+- `verify-unit`：`atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-rust` → `atom-test-secret-scan`；
+- `verify-ui-fast`：`atom-ui-light` → `atom-ui-property`；
 - `verify-e2e`：`atom-ui-light` → `atom-desktop-silent`。
 
 工具细节与读写范围见 [.dev-tools/general-verification-tools/README.md](../.dev-tools/general-verification-tools/README.md)。
 
-<!-- edm-dep: package.json @ 7f9264e4828e -->
+<!-- edm-dep: package.json @ 82cd910e6a52 -->
 <!-- edm-dep: fw-app.json @ 39405ecb91f9 -->

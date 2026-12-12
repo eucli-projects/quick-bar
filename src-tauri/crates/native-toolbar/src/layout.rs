@@ -52,11 +52,13 @@ impl WorkArea {
     }
 
     pub fn width(self) -> i32 {
-        self.right - self.left
+        // 物理坐标来自 Win32，理论上可能覆盖整个 i32 区间：饱和减法保证
+        // 查询工作区尺寸本身绝不因极端多屏坐标溢出。
+        self.right.saturating_sub(self.left)
     }
 
     pub fn height(self) -> i32 {
-        self.bottom - self.top
+        self.bottom.saturating_sub(self.top)
     }
 }
 
@@ -93,8 +95,13 @@ impl ToolbarLayout {
         let button_width = dp_to_px(BUTTON_WIDTH_DP, scale);
         let button_height = dp_to_px(BUTTON_HEIGHT_DP, scale);
         let icon_size = dp_to_px(ICON_SIZE_DP, scale);
-        let surface_width_dp = (button_count as f32 * BUTTON_WIDTH_DP).max(MIN_SURFACE_WIDTH_DP);
-        let surface_width = dp_to_px(surface_width_dp, scale);
+        // 按钮区宽度按「每格物理像素」累加，而不是先乘 dp 再统一取整：
+        // 自定义 DPI（如 110%）下两者可能差 1-2px，统一累加才能保证
+        // button_rect / hit_test / surface_width 三者的几何范围完全一致。
+        let buttons_width = (button_count as u64)
+            .saturating_mul(button_width as u64)
+            .min(u32::MAX as u64) as u32;
+        let surface_width = dp_to_px(MIN_SURFACE_WIDTH_DP, scale).max(buttons_width);
         let surface_height = button_height;
         Self {
             scale,
@@ -105,8 +112,8 @@ impl ToolbarLayout {
             icon_size,
             surface_width,
             surface_height,
-            window_width: surface_width + shadow * 2,
-            window_height: surface_height + shadow * 2,
+            window_width: surface_width.saturating_add(shadow * 2),
+            window_height: surface_height.saturating_add(shadow * 2),
         }
     }
 
@@ -165,26 +172,30 @@ pub fn place_window(
 ) -> (i32, i32) {
     let shadow = layout.shadow as i32;
     let margin = dp_to_px(ANCHOR_MARGIN_DP, layout.scale) as i32;
-    let origin_anchor_x = anchor_x - shadow;
-    let origin_anchor_y = anchor_y - shadow;
+    // 锚点可能来自任意多屏坐标（含极端越界值）：所有位移使用饱和运算，
+    // 保证放置过程绝不因 i32 溢出 panic。
+    let origin_anchor_x = anchor_x.saturating_sub(shadow);
+    let origin_anchor_y = anchor_y.saturating_sub(shadow);
     let window_width = layout.window_width as i32;
     let window_height = layout.window_height as i32;
 
-    let mut x = origin_anchor_x + margin;
-    let mut y = origin_anchor_y + margin;
+    let mut x = origin_anchor_x.saturating_add(margin);
+    let mut y = origin_anchor_y.saturating_add(margin);
 
     if work_area.width() <= window_width {
         x = work_area.left;
     } else {
-        x = x.clamp(work_area.left, work_area.right - window_width);
+        x = x.clamp(work_area.left, work_area.right.saturating_sub(window_width));
     }
 
     if work_area.height() <= window_height {
         y = work_area.top;
     } else {
-        let max_y = work_area.bottom - window_height;
+        let max_y = work_area.bottom.saturating_sub(window_height);
         if y > max_y {
-            let above_y = origin_anchor_y - window_height - margin;
+            let above_y = origin_anchor_y
+                .saturating_sub(window_height)
+                .saturating_sub(margin);
             y = above_y.clamp(work_area.top, max_y);
         }
         // Anchors on (or above) the work-area top edge compute a negative
@@ -252,6 +263,8 @@ pub fn monitor_work_area_and_scale(anchor_x: i32, anchor_y: i32) -> (WorkArea, f
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     fn layout(button_count: usize, scale: f32) -> ToolbarLayout {
@@ -469,5 +482,135 @@ mod tests {
         assert_eq!(scale_from_dpi(600), 4.0);
         assert_eq!(layout(3, 0.5).scale, 1.0);
         assert_eq!(layout(3, 8.0).scale, 4.0);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        #[test]
+        fn geometry_is_consistent_for_any_button_count_and_scale(
+            button_count in 0usize..=64,
+            scale in 1.0f32..=4.0f32,
+        ) {
+            let geometry = layout(button_count, scale);
+            prop_assert_eq!(
+                geometry.window_width,
+                geometry.surface_width + geometry.shadow * 2
+            );
+            prop_assert_eq!(
+                geometry.window_height,
+                geometry.surface_height + geometry.shadow * 2
+            );
+            prop_assert!(geometry.surface_width >= geometry.button_width * button_count as u32);
+            prop_assert!(geometry.button_width > 0);
+            prop_assert!(geometry.button_height > 0);
+            prop_assert!(geometry.shadow > 0);
+            prop_assert_eq!(
+                geometry.surface_rect(),
+                (geometry.shadow as i32, geometry.shadow as i32, geometry.surface_width, geometry.surface_height)
+            );
+        }
+
+        #[test]
+        fn every_button_rect_corner_and_center_hits_its_index(
+            button_count in 0usize..=48,
+            index in 0usize..=48,
+            scale in 1.0f32..=4.0f32,
+        ) {
+            let geometry = layout(button_count, scale);
+            if index >= button_count {
+                prop_assert_eq!(geometry.button_rect(index, button_count), None);
+                return Ok(());
+            }
+            let (x, y, width, height) = geometry.button_rect(index, button_count).unwrap();
+            let x2 = x + width as i32 - 1;
+            let y2 = y + height as i32 - 1;
+            let center_x = x + width as i32 / 2;
+            let center_y = y + height as i32 / 2;
+            for (px, py) in [(x, y), (x2, y), (x, y2), (x2, y2), (center_x, center_y)] {
+                prop_assert_eq!(
+                    geometry.hit_test(px, py, button_count),
+                    Some(index),
+                    "point=({}, {}) scale={} count={}",
+                    px,
+                    py,
+                    scale,
+                    button_count
+                );
+            }
+            if geometry.shadow > 0 {
+                prop_assert_eq!(
+                    geometry.hit_test(geometry.shadow as i32 - 1, y, button_count),
+                    None,
+                    "阴影区不得命中按钮"
+                );
+            }
+            prop_assert_eq!(geometry.hit_test(x, y + height as i32, button_count), None);
+            if index + 1 == button_count {
+                let surface_right = geometry.shadow as i32 + geometry.surface_width as i32;
+                prop_assert!(x + width as i32 <= surface_right);
+                prop_assert_eq!(geometry.hit_test(x + width as i32, y, button_count), None);
+                prop_assert_eq!(geometry.hit_test(surface_right, y, button_count), None);
+            }
+        }
+
+        #[test]
+        fn placement_never_escapes_work_area_for_any_anchor(
+            anchor_x in any::<i32>(),
+            anchor_y in any::<i32>(),
+            left in any::<i32>(),
+            top in any::<i32>(),
+            width in 1i32..=100_000,
+            height in 1i32..=100_000,
+            button_count in 0usize..=64,
+            scale in 1.0f32..=4.0f32,
+        ) {
+            let right = left.saturating_add(width);
+            let bottom = top.saturating_add(height);
+            if right <= left || bottom <= top {
+                return Ok(());
+            }
+            let work_area = WorkArea::new(left, top, right, bottom);
+            let geometry = layout(button_count, scale);
+            let (x, y) = place_window(anchor_x, anchor_y, &geometry, work_area);
+            let window_width = geometry.window_width as i32;
+            let window_height = geometry.window_height as i32;
+
+            if work_area.width() <= window_width {
+                prop_assert_eq!(x, work_area.left);
+            } else {
+                prop_assert!(x >= work_area.left);
+                prop_assert!(x <= work_area.right - window_width);
+                prop_assert!(x + window_width <= work_area.right);
+            }
+            if work_area.height() <= window_height {
+                prop_assert_eq!(y, work_area.top);
+            } else {
+                prop_assert!(y >= work_area.top);
+                prop_assert!(y <= work_area.bottom - window_height);
+                prop_assert!(y + window_height <= work_area.bottom);
+            }
+        }
+
+        #[test]
+        fn oversized_work_area_pins_window_to_its_origin(
+            anchor_x in any::<i32>(),
+            anchor_y in any::<i32>(),
+            left in -50_000i32..50_000,
+            top in -50_000i32..50_000,
+            button_count in 0usize..=64,
+            scale in 1.0f32..=4.0f32,
+        ) {
+            let geometry = layout(button_count, scale);
+            let work_area = WorkArea::new(
+                left,
+                top,
+                left + geometry.window_width as i32 - 1,
+                top + geometry.window_height as i32 - 1,
+            );
+            let (x, y) = place_window(anchor_x, anchor_y, &geometry, work_area);
+            prop_assert_eq!(x, work_area.left);
+            prop_assert_eq!(y, work_area.top);
+        }
     }
 }

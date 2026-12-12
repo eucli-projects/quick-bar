@@ -3,7 +3,21 @@ import { Plus, Power, RefreshCw, X } from 'lucide-react'
 import type { DirectClient } from './types'
 import { addRegistryButton } from './registryClient'
 import { ButtonIconPicker } from './ButtonIconPicker'
-import { randomButtonIconId, resolveButtonIconId } from './buttonIcons'
+import { randomButtonIconId } from './buttonIcons'
+import {
+  capabilityKey,
+  canLoadFieldOptions,
+  configSelectionKeyFor,
+  configToRecord,
+  type ConfigSelection,
+} from './capabilityConfig'
+import {
+  groupCapabilitiesByApp,
+  mergeCapabilitiesForApp,
+  mergeErrorsForApp,
+  type AppCapabilityGroup,
+} from './capabilityCatalog'
+import { buildCapabilityRegistration } from './capabilityRegistration'
 import { QuickActionButton } from './QuickActionButton'
 import {
   fetchCapabilities,
@@ -18,18 +32,9 @@ type CapabilityBrowserProps = {
   client: DirectClient
 }
 
-type ConfigSelection = Record<string, string>
-
 type FieldOptions = Record<string, Array<{ value: string; label: string }>>
 
 type RegisterMode = 'direct' | 'lazySelect'
-
-type AppCapabilityGroup = {
-  appId: string
-  appName: string
-  capabilities: HostCapabilityItem[]
-  errors: HostCapabilityError[]
-}
 
 export function CapabilityBrowser(props: CapabilityBrowserProps) {
   const { client } = props
@@ -125,7 +130,7 @@ export function CapabilityBrowser(props: CapabilityBrowserProps) {
   }, [])
 
   const loadFieldOptions = React.useCallback(async (item: HostCapabilityItem, field: HostCapabilityConfigField) => {
-    const optionKey = configSelectionKey(item, field)
+    const optionKey = configSelectionKeyFor(item, field)
     if (fieldOptions[optionKey]) return
     setOptionLoading(prev => ({ ...prev, [optionKey]: true }))
     try {
@@ -133,7 +138,9 @@ export function CapabilityBrowser(props: CapabilityBrowserProps) {
         app: item.app,
         capabilityId: item.capabilityId,
         optionSource: field.optionSource,
-        config: configToRecord(configSelections, item),
+        config: configToRecord(item.configFields ?? [], configSelections, candidate =>
+          configSelectionKeyFor(item, candidate),
+        ),
       })
       const options = result.options
       if (options.length > 0) {
@@ -151,8 +158,9 @@ export function CapabilityBrowser(props: CapabilityBrowserProps) {
 
   React.useEffect(() => {
     if (!selectedCapability?.configFields?.length) return
+    const keyOf = (field: HostCapabilityConfigField) => configSelectionKeyFor(selectedCapability, field)
     for (const field of selectedCapability.configFields) {
-      if (!canLoadFieldOptions(selectedCapability, field, configSelections)) continue
+      if (!canLoadFieldOptions(selectedCapability.configFields, field, configSelections, keyOf)) continue
       void loadFieldOptions(selectedCapability, field)
     }
   }, [selectedCapability, loadFieldOptions, configSelections])
@@ -161,16 +169,16 @@ export function CapabilityBrowser(props: CapabilityBrowserProps) {
     const fields = item.configFields ?? []
     const fieldIndex = fields.findIndex(candidate => candidate.id === field.id)
     setConfigSelections(prev => {
-      const next = { ...prev, [configSelectionKey(item, field)]: value }
+      const next = { ...prev, [configSelectionKeyFor(item, field)]: value }
       for (const dependentField of fields.slice(fieldIndex + 1)) {
-        delete next[configSelectionKey(item, dependentField)]
+        delete next[configSelectionKeyFor(item, dependentField)]
       }
       return next
     })
     setFieldOptions(prev => {
       const next = { ...prev }
       for (const dependentField of fields.slice(fieldIndex + 1)) {
-        delete next[configSelectionKey(item, dependentField)]
+        delete next[configSelectionKeyFor(item, dependentField)]
       }
       return next
     })
@@ -188,28 +196,16 @@ export function CapabilityBrowser(props: CapabilityBrowserProps) {
     setBusy(true)
     setMessage(null)
     try {
-      const missingField = mode === 'direct' ? firstMissingConfigField(configSelections, item) : null
-      if (missingField) {
-        setMessage(`请先选择：${missingField.label}`)
-        return
-      }
-      const title = (buttonTitles[capabilityKey(item)] ?? item.title ?? item.capabilityId).trim()
-      if (!title) {
-        setMessage('请填写按钮名称')
-        return
-      }
-      const icon = resolveButtonIconId(buttonIconDrafts[capabilityKey(item)] ?? item.icon, capabilityKey(item))
-      await addRegistryButton(client, {
-        app: item.app,
-        appId: item.appId,
-        capabilityId: item.capabilityId,
-        title,
-        icon,
-        mode,
-        config: mode === 'lazySelect' ? {} : configToRecord(configSelections, item),
-        configFields: item.configFields ?? [],
+      const decision = buildCapabilityRegistration(item, mode, configSelections, {
+        titleDraft: buttonTitles[capabilityKey(item)],
+        iconDraft: buttonIconDrafts[capabilityKey(item)],
       })
-      setMessage(`已注册：${title}`)
+      if (!decision.ok) {
+        setMessage(decision.message)
+        return
+      }
+      await addRegistryButton(client, decision.input)
+      setMessage(`已注册：${decision.input.title}`)
     } catch (registerError) {
       setMessage(`注册失败: ${String((registerError as { message?: string })?.message || registerError)}`)
     } finally {
@@ -391,7 +387,7 @@ function CapabilityRegisterModal(props: {
                 {selectedCapability.configFields?.length ? (
                   <div className="quickbar-capability-config-fields">
                     {selectedCapability.configFields.map(field => {
-                      const fieldKey = configSelectionKey(selectedCapability, field)
+                      const fieldKey = configSelectionKeyFor(selectedCapability, field)
                       return (
                         <CapabilityConfigField
                           key={fieldKey}
@@ -399,7 +395,12 @@ function CapabilityRegisterModal(props: {
                           value={configSelections[fieldKey] || ''}
                           options={fieldOptions[fieldKey]}
                           loading={optionLoading[fieldKey]}
-                          waitingForPrevious={!canLoadFieldOptions(selectedCapability, field, configSelections)}
+                          waitingForPrevious={!canLoadFieldOptions(
+                            selectedCapability.configFields ?? [],
+                            field,
+                            configSelections,
+                            candidate => configSelectionKeyFor(selectedCapability, candidate),
+                          )}
                           onChange={value => onConfigChange(selectedCapability, field, value)}
                         />
                       )
@@ -446,33 +447,6 @@ function CapabilityRegisterModal(props: {
   )
 }
 
-function groupCapabilitiesByApp(capabilities: HostCapabilityItem[], errors: HostCapabilityError[]): AppCapabilityGroup[] {
-  const groups = new Map<string, AppCapabilityGroup>()
-  const ensureGroup = (appId: string, appName: string) => {
-    const key = appId || appName || 'unknown-app'
-    const current = groups.get(key)
-    if (current) return current
-    const next = { appId: key, appName: appName || appId || '未知应用', capabilities: [], errors: [] }
-    groups.set(key, next)
-    return next
-  }
-  for (const item of capabilities) {
-    ensureGroup(item.appId, item.appName || item.appId).capabilities.push(item)
-  }
-  for (const error of errors) {
-    ensureGroup(error.appId || '', error.appName || error.appId || '').errors.push(error)
-  }
-  return [...groups.values()].sort((left, right) => (left.appName || left.appId).localeCompare(right.appName || right.appId))
-}
-
-function mergeCapabilitiesForApp(current: HostCapabilityItem[], appId: string, next: HostCapabilityItem[]): HostCapabilityItem[] {
-  return current.filter(item => item.appId !== appId).concat(next)
-}
-
-function mergeErrorsForApp(current: HostCapabilityError[], appId: string, next: HostCapabilityError[]): HostCapabilityError[] {
-  return current.filter(item => item.appId !== appId).concat(next)
-}
-
 function CapabilityConfigField(props: {
   field: HostCapabilityConfigField
   value: string
@@ -501,37 +475,6 @@ function CapabilityConfigField(props: {
   )
 }
 
-function configToRecord(selections: ConfigSelection, item: HostCapabilityItem): Record<string, unknown> {
-  const config: Record<string, unknown> = {}
-  for (const field of item.configFields ?? []) {
-    const value = selections[configSelectionKey(item, field)]
-    if (value) config[field.id] = value
-  }
-  return config
-}
-
-function configSelectionKey(item: HostCapabilityItem, field: HostCapabilityConfigField): string {
-  return `${capabilityKey(item)}:${field.id}`
-}
-
 function hasConfigFields(item: HostCapabilityItem | null): boolean {
   return Boolean(item?.configFields?.length)
-}
-
-function capabilityKey(item: HostCapabilityItem): string {
-  return `${item.appId}:${item.capabilityId}`
-}
-
-function canLoadFieldOptions(item: HostCapabilityItem, field: HostCapabilityConfigField, selections: ConfigSelection): boolean {
-  const fields = item.configFields ?? []
-  const fieldIndex = fields.findIndex(candidate => candidate.id === field.id)
-  if (fieldIndex <= 0) return true
-  return fields.slice(0, fieldIndex).every(previousField => Boolean(selections[configSelectionKey(item, previousField)]))
-}
-
-function firstMissingConfigField(selections: ConfigSelection, item: HostCapabilityItem): HostCapabilityConfigField | null {
-  for (const field of item.configFields ?? []) {
-    if (!selections[configSelectionKey(item, field)]) return field
-  }
-  return null
 }

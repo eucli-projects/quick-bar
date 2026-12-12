@@ -1,5 +1,11 @@
 import * as React from 'react'
 import { createDirectClient } from './directClient'
+import {
+  canLoadFieldOptions,
+  configToRecord,
+  firstMissingConfigField,
+  type ConfigSelection,
+} from './capabilityConfig'
 import { hostWindow, invoke, listen, writeClipboardText } from './hostGateway'
 import {
   invokeCapability,
@@ -8,9 +14,10 @@ import {
 } from './hostCapabilityClient'
 import type { ResultPopupPayload } from './types'
 
-type ConfigSelection = Record<string, string>
-
 type FieldOptions = Record<string, Array<{ value: string; label: string }>>
+
+// 结果窗只承载单个能力，配置选择表直接用字段 id 作为键。
+const resultFieldKey = (field: HostCapabilityConfigField) => field.id
 
 export function ResultPopupApp() {
   const [payload, setPayload] = React.useState<ResultPopupPayload | null>(null)
@@ -85,7 +92,7 @@ export function ResultPopupApp() {
   const loadFieldOptions = React.useCallback(async (field: HostCapabilityConfigField) => {
     if (payload?.status !== 'selecting') return
     const fields = payload.configFields ?? []
-    if (!payload.app || !payload.capabilityId || !canLoadFieldOptions(field, fields, configSelections)) return
+    if (!payload.app || !payload.capabilityId || !canLoadFieldOptions(fields, field, configSelections, resultFieldKey)) return
     if (optionLoading[field.id] || fieldOptions[field.id]) return
     setOptionLoading(prev => ({ ...prev, [field.id]: true }))
     setSelectionError(null)
@@ -96,7 +103,7 @@ export function ResultPopupApp() {
         app: payload.app,
         capabilityId: payload.capabilityId,
         optionSource: field.optionSource,
-        config: configToRecord(configSelections, fields),
+        config: configToRecord(fields, configSelections, resultFieldKey),
       })
       setFieldOptions(prev => ({ ...prev, [field.id]: result.options }))
     } catch (optionsError) {
@@ -110,7 +117,7 @@ export function ResultPopupApp() {
   React.useEffect(() => {
     if (payload?.status !== 'selecting') return
     for (const field of payload.configFields ?? []) {
-      if (!canLoadFieldOptions(field, payload.configFields ?? [], configSelections)) continue
+      if (!canLoadFieldOptions(payload.configFields ?? [], field, configSelections, resultFieldKey)) continue
       void loadFieldOptions(field)
     }
   }, [configSelections, loadFieldOptions, payload])
@@ -149,7 +156,7 @@ export function ResultPopupApp() {
       setSelectionError('临时选择信息不完整')
       return
     }
-    const missingField = firstMissingConfigField(fields, configSelections)
+    const missingField = firstMissingConfigField(fields, configSelections, resultFieldKey)
     if (missingField) {
       setSelectionError(`请先选择：${missingField.label}`)
       return
@@ -166,7 +173,7 @@ export function ResultPopupApp() {
         app: payload.app,
         capabilityId: payload.capabilityId,
         input: payload.selectedText,
-        config: configToRecord(configSelections, fields),
+        config: configToRecord(fields, configSelections, resultFieldKey),
       })
       const donePayload: ResultPopupPayload = { title, status: 'done', text: response.text }
       setPayload(donePayload)
@@ -284,7 +291,7 @@ function ResultSelectionForm(props: {
             value={selections[field.id] || ''}
             options={fieldOptions[field.id]}
             loading={optionLoading[field.id]}
-            waitingForPrevious={!canLoadFieldOptions(field, fields, selections)}
+            waitingForPrevious={!canLoadFieldOptions(fields, field, selections, resultFieldKey)}
             onChange={value => onChange(field, value)}
           />
         ))}
@@ -324,28 +331,6 @@ function ResultConfigField(props: {
       )}
     </label>
   )
-}
-
-function configToRecord(selections: ConfigSelection, fields: HostCapabilityConfigField[]): Record<string, unknown> {
-  const config: Record<string, unknown> = {}
-  for (const field of fields) {
-    const value = selections[field.id]
-    if (value) config[field.id] = value
-  }
-  return config
-}
-
-function canLoadFieldOptions(field: HostCapabilityConfigField, fields: HostCapabilityConfigField[], selections: ConfigSelection): boolean {
-  const fieldIndex = fields.findIndex(candidate => candidate.id === field.id)
-  if (fieldIndex <= 0) return true
-  return fields.slice(0, fieldIndex).every(previousField => Boolean(selections[previousField.id]))
-}
-
-function firstMissingConfigField(fields: HostCapabilityConfigField[], selections: ConfigSelection): HostCapabilityConfigField | null {
-  for (const field of fields) {
-    if (!selections[field.id]) return field
-  }
-  return null
 }
 
 function errorMessage(error: unknown, fallback: string): string {
