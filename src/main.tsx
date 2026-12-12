@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { createRoot } from 'react-dom/client'
 import { createDirectClient } from './directClient'
+import { resolveCommandView } from './commandRouting'
 import { hostWindow, invoke, listen } from './hostGateway'
 import { QuickBarTopbar, type QuickBarPage } from './QuickBarTopbar'
 import { SettingsPage, type SettingsTab } from './SettingsPage'
@@ -56,15 +57,10 @@ function App() {
   }, [])
 
   const applyCommandView = React.useCallback((command: string | null) => {
-    if (command === 'open-settings') {
-      setPage('settings')
-      setSettingsTab('overview')
-      return
-    }
-    if (command === 'show-health') {
-      setPage('settings')
-      setSettingsTab('backend')
-    }
+    const route = resolveCommandView(command)
+    if (!route) return
+    setPage(route.page)
+    setSettingsTab(route.settingsTab)
   }, [])
 
   const refreshStatus = React.useCallback(async () => {

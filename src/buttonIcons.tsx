@@ -71,7 +71,7 @@ const CURATED_BUTTON_ICON_NAMES = [
   'scan-search',
 ] as const satisfies readonly IconName[]
 
-const LEGACY_BUTTON_ICON_ALIASES = {
+export const LEGACY_BUTTON_ICON_ALIASES = {
   spark: 'sparkles',
   chat: 'message-square',
   book: 'book-open',
@@ -99,8 +99,22 @@ const BUTTON_ICON_STROKE_WIDTH = 1.25
 export function resolveButtonIconId(iconId: string | null | undefined, seed: string): ButtonIconId {
   const candidate = String(iconId || '').trim()
   if (isButtonIconId(candidate)) return candidate
-  if (candidate in LEGACY_BUTTON_ICON_ALIASES) return LEGACY_BUTTON_ICON_ALIASES[candidate as keyof typeof LEGACY_BUTTON_ICON_ALIASES]
+  // 必须只认自有键：`in` 会把 constructor / __proto__ 等原型链成员当成别名，
+  // 返回非图标值并让 DynamicIcon 收到非法 name。
+  if (Object.prototype.hasOwnProperty.call(LEGACY_BUTTON_ICON_ALIASES, candidate)) {
+    return LEGACY_BUTTON_ICON_ALIASES[candidate as keyof typeof LEGACY_BUTTON_ICON_ALIASES]
+  }
   return seededButtonIconId(seed)
+}
+
+/**
+ * 按关键字过滤精选图标：空白查询视为不过滤；其余按首尾去空白 + 小写做包含匹配。
+ * 组件与属性测试共享同一份纯规则，保证 UI 行为与不变量一致。
+ */
+export function filterButtonIconNames(query: string | null | undefined): ButtonIconId[] {
+  const normalized = String(query ?? '').trim().toLowerCase()
+  if (!normalized) return BUTTON_ICON_NAMES
+  return BUTTON_ICON_NAMES.filter(iconName => iconName.includes(normalized))
 }
 
 export function randomButtonIconId(currentIconId?: string | null): ButtonIconId {
