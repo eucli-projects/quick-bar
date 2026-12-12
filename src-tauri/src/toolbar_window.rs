@@ -761,7 +761,7 @@ fn ensure_result_window(
     }
     state.set_result_ready(false)?;
 
-    let window = tauri::WebviewWindowBuilder::new(
+    let mut builder = tauri::WebviewWindowBuilder::new(
         app,
         RESULT_LABEL,
         WebviewUrl::App("index.html?view=result".into()),
@@ -778,9 +778,13 @@ fn ensure_result_window(
     .skip_taskbar(true)
     .transparent(true)
     .shadow(true)
-    .visible(false)
-    .build()
-    .map_err(|e| format!("创建 Quick Bar 结果浮窗失败: {e}"))?;
+    .visible(false);
+    if let Some(dir) = crate::launch_config::prepared_webview_data_dir() {
+        builder = builder.data_directory(dir.to_path_buf());
+    }
+    let window = builder
+        .build()
+        .map_err(|e| format!("创建 Quick Bar 结果浮窗失败: {e}"))?;
 
     let app_for_event = app.clone();
     let state_for_event = Arc::clone(&state);

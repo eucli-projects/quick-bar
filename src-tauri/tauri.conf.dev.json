@@ -12,6 +12,8 @@
   "app": {
     "windows": [
       {
+        "label": "main",
+        "create": false,
         "title": "Quick Bar Dev",
         "width": 920,
         "height": 620,
