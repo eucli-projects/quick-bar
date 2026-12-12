@@ -270,6 +270,7 @@ fn endpoint_token() -> Result<String, String> {
 mod tests {
     use std::time::Duration;
 
+    use proptest::prelude::*;
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
@@ -610,5 +611,69 @@ mod tests {
             server.await.expect("mock 服务端不应 panic"),
             "取消后 mock 服务端必须在 500ms 内观测到客户端 TCP 关闭"
         );
+    }
+
+    fn invalid_timeout_value_strategy() -> impl Strategy<Value = Value> {
+        prop_oneof![
+            Just(Value::Null),
+            Just(json!("1500")),
+            Just(json!("abc")),
+            Just(json!(1.5)),
+            Just(json!(-1.5)),
+            Just(json!(true)),
+            Just(json!(false)),
+            Just(json!([1_500])),
+            Just(json!({ "timeoutMs": 1_500 })),
+            (-1_000_000i64..0).prop_map(Value::from),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        #[test]
+        fn timeout_parser_accepts_every_positive_integer(
+            timeout_ms in any::<u64>().prop_filter("必须为正整数", |value| *value > 0),
+        ) {
+            let params = json!({ "timeoutMs": timeout_ms });
+            prop_assert_eq!(parse_invoke_timeout_ms(&params).unwrap(), Some(timeout_ms));
+        }
+
+        #[test]
+        fn timeout_parser_rejects_zero(invalid in Just(0u64)) {
+            let params = json!({ "timeoutMs": invalid });
+            prop_assert!(parse_invoke_timeout_ms(&params).is_err());
+        }
+
+        #[test]
+        fn timeout_parser_rejects_non_positive_integer_values(value in invalid_timeout_value_strategy()) {
+            let params = json!({ "timeoutMs": value });
+            prop_assert!(
+                parse_invoke_timeout_ms(&params).is_err(),
+                "非法 timeoutMs 必须拒绝: {value}"
+            );
+        }
+
+        #[test]
+        fn missing_timeout_means_downstream_decides(extra_key in any::<String>()) {
+            prop_assume!(extra_key != "timeoutMs");
+            let mut object = serde_json::Map::new();
+            object.insert(extra_key, json!("x"));
+            let params = Value::Object(object);
+            prop_assert_eq!(parse_invoke_timeout_ms(&params).unwrap(), None);
+        }
+
+        #[test]
+        fn timeout_policy_saturates_without_overflow(timeout_ms in any::<u64>()) {
+            let policy = invoke_timeout_policy(Some(timeout_ms));
+            prop_assert_eq!(policy.connect, Duration::from_secs(CONNECT_TIMEOUT_SECONDS));
+            prop_assert_eq!(
+                policy.total,
+                Some(Duration::from_millis(
+                    timeout_ms.saturating_add(INVOKE_TRANSPORT_GUARD_MARGIN_MS)
+                ))
+            );
+            prop_assert!(invoke_timeout_policy(None).total.is_none());
+        }
     }
 }

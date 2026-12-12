@@ -274,7 +274,19 @@ fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::parse_shortcut;
+
+    fn key_part_strategy() -> impl Strategy<Value = &'static str> {
+        prop::sample::select(vec![
+            "A", "Q", "Z", "0", "1", "9", "F1", "F12", "F24", "Space", "Enter", "Tab", "Up", "-", "=",
+        ])
+    }
+
+    fn modifier_strategy() -> impl Strategy<Value = &'static str> {
+        prop::sample::select(vec!["control", "alt", "shift"])
+    }
 
     #[test]
     fn parses_default_shortcut() {
@@ -289,5 +301,51 @@ mod tests {
     #[test]
     fn rejects_shortcut_without_modifier() {
         assert!(parse_shortcut("Q").is_err());
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        #[test]
+        fn shortcuts_without_modifiers_are_always_rejected(
+            parts in prop::collection::vec(key_part_strategy(), 1..4),
+        ) {
+            let raw = parts.join("+");
+            prop_assert!(
+                parse_shortcut(&raw).is_err(),
+                "无修饰键组合必须拒绝: {raw:?}"
+            );
+        }
+
+        #[test]
+        fn modifier_shortcuts_normalize_and_reparse(
+            modifier in modifier_strategy(),
+            key in key_part_strategy(),
+        ) {
+            let raw = format!("{modifier}+{key}");
+            let parsed = parse_shortcut(&raw);
+            prop_assert!(parsed.is_ok(), "合法组合必须接受: {raw:?}");
+            let (shortcut, normalized) = parsed.unwrap();
+            prop_assert!(!normalized.is_empty());
+            let reparsed = parse_shortcut(&normalized);
+            prop_assert!(reparsed.is_ok(), "归一化结果必须可再次解析: {normalized:?}");
+            let (again, normalized_again) = reparsed.unwrap();
+            prop_assert_eq!(shortcut.id(), again.id());
+            prop_assert_eq!(normalized, normalized_again);
+        }
+
+        #[test]
+        fn blank_or_modifier_free_text_is_rejected(raw in any::<String>()) {
+            let value = raw.trim();
+            let has_modifier = value.split('+').any(|part| {
+                matches!(
+                    part.trim().to_ascii_lowercase().as_str(),
+                    "ctrl" | "control" | "alt" | "shift" | "super" | "meta" | "cmd" | "command"
+                )
+            });
+            if value.is_empty() || !has_modifier {
+                prop_assert!(parse_shortcut(&raw).is_err());
+            }
+        }
     }
 }

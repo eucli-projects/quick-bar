@@ -164,3 +164,43 @@ fn save_mode(app: &tauri::AppHandle, mode: ToolbarDisplayMode) -> Result<(), Str
 fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(crate::data_dir::resolve_config_dir(app)?.join(CONFIG_FILE))
 }
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn mode_strategy() -> impl Strategy<Value = ToolbarDisplayMode> {
+        prop_oneof![
+            Just(ToolbarDisplayMode::Shortcut),
+            Just(ToolbarDisplayMode::Automatic),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        #[test]
+        fn mode_roundtrips_through_text(mode in mode_strategy()) {
+            let text = mode.as_str();
+            prop_assert_eq!(ToolbarDisplayMode::parse(text).unwrap(), mode);
+            prop_assert_eq!(
+                ToolbarDisplayMode::parse(&format!("  {text}\t")).unwrap(),
+                mode
+            );
+        }
+
+        #[test]
+        fn parser_accepts_only_declared_literals(raw in any::<String>()) {
+            let trimmed = raw.trim();
+            match ToolbarDisplayMode::parse(&raw) {
+                Ok(mode) => {
+                    prop_assert!(matches!(trimmed, "shortcut" | "automatic"));
+                    prop_assert_eq!(mode.as_str(), trimmed);
+                }
+                Err(_) => prop_assert!(!matches!(trimmed, "shortcut" | "automatic")),
+            }
+        }
+    }
+}

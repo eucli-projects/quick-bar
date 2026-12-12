@@ -263,31 +263,176 @@ fn resolve_icon(value: &str, seed: &str) -> String {
     seeded_icon(seed)
 }
 
+const SEEDED_ICONS: [&str; 19] = [
+    "sparkles",
+    "message-square",
+    "book-open",
+    "pencil-line",
+    "languages",
+    "search",
+    "brain-circuit",
+    "code-2",
+    "file-text",
+    "zap",
+    "star",
+    "wand-sparkles",
+    "clipboard-list",
+    "globe",
+    "mail",
+    "chart-bar",
+    "shield-check",
+    "link-2",
+    "activity",
+];
+
 fn seeded_icon(seed: &str) -> String {
-    const ICONS: [&str; 19] = [
-        "sparkles",
-        "message-square",
-        "book-open",
-        "pencil-line",
-        "languages",
-        "search",
-        "brain-circuit",
-        "code-2",
-        "file-text",
-        "zap",
-        "star",
-        "wand-sparkles",
-        "clipboard-list",
-        "globe",
-        "mail",
-        "chart-bar",
-        "shield-check",
-        "link-2",
-        "activity",
-    ];
     let mut hash = 0_u32;
     for char in seed.trim().chars() {
         hash = hash.wrapping_mul(31).wrapping_add(char as u32);
     }
-    ICONS[(hash as usize) % ICONS.len()].to_string()
+    SEEDED_ICONS[(hash as usize) % SEEDED_ICONS.len()].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+    use serde_json::{json, Value};
+
+    use super::*;
+
+    fn json_value_strategy() -> impl Strategy<Value = Value> {
+        prop_oneof![
+            Just(Value::Null),
+            Just(json!({})),
+            Just(json!({ "target": "zh-CN" })),
+            Just(json!([1, 2, 3])),
+            Just(Value::String("文本".to_string())),
+        ]
+    }
+
+    fn registry_button(
+        id: String,
+        app_id: String,
+        capability_id: String,
+        title: String,
+        icon: String,
+        config: Value,
+        enabled: Option<bool>,
+    ) -> RegistryButton {
+        RegistryButton {
+            id,
+            app: json!({ "id": app_id.clone() }),
+            app_id,
+            capability_id,
+            title,
+            icon,
+            mode: RegistryButtonMode::Direct,
+            config,
+            config_fields: json!({}),
+            enabled,
+            created_at: "2026-01-02T03:04:05.000Z".to_string(),
+        }
+    }
+
+    fn normalize_twice(doc: &RegistryDoc) -> (RegistryDoc, RegistryDoc) {
+        let once = normalize_doc(doc.clone());
+        let twice = normalize_doc(once.clone());
+        (once, twice)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        #[test]
+        fn normalize_doc_is_idempotent(
+            buttons in prop::collection::vec(
+                (
+                    any::<String>(),
+                    any::<String>(),
+                    any::<String>(),
+                    any::<String>(),
+                    any::<String>(),
+                    json_value_strategy(),
+                    proptest::option::of(any::<bool>()),
+                ),
+                0..6,
+            ),
+        ) {
+            let doc = RegistryDoc {
+                buttons: buttons
+                    .into_iter()
+                    .map(|(id, app_id, capability_id, title, icon, config, enabled)| {
+                        registry_button(id, app_id, capability_id, title, icon, config, enabled)
+                    })
+                    .collect(),
+            };
+            let (once, twice) = normalize_twice(&doc);
+            prop_assert_eq!(once.buttons.len(), twice.buttons.len());
+            for (left, right) in once.buttons.iter().zip(twice.buttons.iter()) {
+                prop_assert_eq!(&left.config, &right.config);
+                prop_assert_eq!(left.enabled, right.enabled);
+                prop_assert_eq!(&left.icon, &right.icon);
+            }
+        }
+
+        #[test]
+        fn normalize_doc_fills_defaults_and_valid_icons(
+            icon in any::<String>(),
+            config in json_value_strategy(),
+            enabled in proptest::option::of(any::<bool>()),
+        ) {
+            let doc = RegistryDoc {
+                buttons: vec![registry_button(
+                    "btn-1".to_string(),
+                    "demo-app".to_string(),
+                    "translate".to_string(),
+                    "翻译".to_string(),
+                    icon.clone(),
+                    config,
+                    enabled,
+                )],
+            };
+            let normalized = normalize_doc(doc);
+            let button = &normalized.buttons[0];
+            prop_assert!(!button.config.is_null());
+            prop_assert_eq!(button.enabled, Some(enabled.unwrap_or(true)));
+            if icon.trim().is_empty() {
+                prop_assert!(SEEDED_ICONS.contains(&button.icon.as_str()));
+            } else {
+                prop_assert_eq!(button.icon.as_str(), icon.trim());
+            }
+        }
+
+        #[test]
+        fn seeded_icon_is_deterministic_valid_and_trim_stable(seed in any::<String>()) {
+            let icon = seeded_icon(&seed);
+            prop_assert_eq!(icon.clone(), seeded_icon(&seed));
+            prop_assert!(SEEDED_ICONS.contains(&icon.as_str()));
+            prop_assert_eq!(icon, seeded_icon(&format!("  {seed}  ")));
+        }
+
+        #[test]
+        fn resolve_icon_keeps_explicit_value_or_falls_back_to_seed(
+            value in any::<String>(),
+            seed in any::<String>(),
+        ) {
+            let resolved = resolve_icon(&value, &seed);
+            if value.trim().is_empty() {
+                prop_assert_eq!(resolved, seeded_icon(&seed));
+            } else {
+                prop_assert_eq!(resolved, value.trim().to_string());
+            }
+        }
+
+        #[test]
+        fn non_null_object_only_replaces_null(value in json_value_strategy()) {
+            let normalized = non_null_object(value.clone());
+            if value.is_null() {
+                prop_assert_eq!(normalized.clone(), json!({}));
+            } else {
+                prop_assert_eq!(normalized.clone(), value);
+            }
+            prop_assert_eq!(non_null_object(normalized.clone()), normalized);
+        }
+    }
 }

@@ -350,6 +350,7 @@ fn handle_selection(
 #[cfg(test)]
 mod tests {
     use native_selection::{PositionLevel, RawSelectionInfo, ScreenPoint, SelectionMethod};
+    use proptest::prelude::*;
 
     use super::*;
 
@@ -543,6 +544,116 @@ mod tests {
                 "去重签名被清空后必须允许再次弹出: {event:?}"
             );
             state.clear_last_signature();
+        }
+    }
+
+    fn whitespace_text_strategy() -> impl Strategy<Value = String> {
+        prop::collection::vec(
+            prop::sample::select(vec![' ', '\t', '\r', '\n', '\u{3000}']),
+            0..8,
+        )
+        .prop_map(|chars| chars.into_iter().collect())
+    }
+
+    fn non_blank_text_strategy() -> impl Strategy<Value = String> {
+        any::<String>().prop_filter("文本必须非空白", |text| !text.trim().is_empty())
+    }
+
+    fn usable_coordinate_strategy() -> impl Strategy<Value = i32> {
+        (-100_000i32..=100_000i32).prop_filter("坐标必须可用", |value| {
+            *value != native_selection::INVALID_COORDINATE
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        #[test]
+        fn blank_text_never_produces_a_capture(
+            text in whitespace_text_strategy(),
+            anchor_x in usable_coordinate_strategy(),
+            anchor_y in usable_coordinate_strategy(),
+            evidence_x in usable_coordinate_strategy(),
+            evidence_y in usable_coordinate_strategy(),
+        ) {
+            let mut info = selection_info(&text, PositionLevel::SelFull);
+            info.end_bottom = point(anchor_x, anchor_y);
+            prop_assert!(
+                resolve_shortcut_capture(
+                    &info,
+                    Some(evidence("旧选区", evidence_x, evidence_y)),
+                    Some(point(anchor_x, anchor_y)),
+                )
+                .is_none()
+            );
+        }
+
+        #[test]
+        fn uia_anchor_wins_over_evidence_and_cursor(
+            x in usable_coordinate_strategy(),
+            y in usable_coordinate_strategy(),
+            evidence_x in usable_coordinate_strategy(),
+            evidence_y in usable_coordinate_strategy(),
+            cursor_x in usable_coordinate_strategy(),
+            cursor_y in usable_coordinate_strategy(),
+        ) {
+            let mut info = selection_info("键盘选区", PositionLevel::SelFull);
+            info.end_bottom = point(x, y);
+            let capture = resolve_shortcut_capture(
+                &info,
+                Some(evidence("最近选区", evidence_x, evidence_y)),
+                Some(point(cursor_x, cursor_y)),
+            )
+            .expect("UIA 锚点存在时必须解析成功");
+            prop_assert_eq!(capture.anchor_x, x);
+            // SelFull 且无鼠标坐标时锚定 end_bottom 下方 4px。
+            prop_assert_eq!(capture.anchor_y, y + 4);
+        }
+
+        #[test]
+        fn latest_evidence_wins_over_cursor_when_uia_has_no_anchor(
+            evidence_x in usable_coordinate_strategy(),
+            evidence_y in usable_coordinate_strategy(),
+            cursor_x in usable_coordinate_strategy(),
+            cursor_y in usable_coordinate_strategy(),
+        ) {
+            let info = selection_info("无 UIA 坐标", PositionLevel::None);
+            let capture = resolve_shortcut_capture(
+                &info,
+                Some(evidence("最近划词", evidence_x, evidence_y)),
+                Some(point(cursor_x, cursor_y)),
+            )
+            .expect("最近证据存在时必须解析成功");
+            prop_assert_eq!((capture.anchor_x, capture.anchor_y), (evidence_x, evidence_y));
+        }
+
+        #[test]
+        fn cursor_is_the_last_resort(
+            cursor_x in usable_coordinate_strategy(),
+            cursor_y in usable_coordinate_strategy(),
+        ) {
+            let info = selection_info("纯键盘选区", PositionLevel::None);
+            let capture = resolve_shortcut_capture(&info, None, Some(point(cursor_x, cursor_y)))
+                .expect("光标位置存在时必须解析成功");
+            prop_assert_eq!((capture.anchor_x, capture.anchor_y), (cursor_x, cursor_y));
+        }
+
+        #[test]
+        fn non_blank_text_without_any_anchor_is_rejected(text in non_blank_text_strategy()) {
+            let info = selection_info(&text, PositionLevel::None);
+            prop_assert!(resolve_shortcut_capture(&info, None, None).is_none());
+        }
+
+        #[test]
+        fn capture_text_is_always_trimmed(
+            text in non_blank_text_strategy(),
+            x in usable_coordinate_strategy(),
+            y in usable_coordinate_strategy(),
+        ) {
+            let info = selection_info(&text, PositionLevel::None);
+            let capture = resolve_shortcut_capture(&info, Some(evidence("旧", x, y)), None)
+                .expect("最近证据存在时必须解析成功");
+            prop_assert_eq!(capture.text, text.trim().to_string());
         }
     }
 }
