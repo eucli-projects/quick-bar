@@ -12,6 +12,7 @@
 | [verify-secret-scan](verify-secret-scan/README.md) | 基于 gitleaks 的静态密钥扫描，覆盖工作区、暂存区与全历史 | `node verify-secret-scan/run.mjs` |
 | [verify-ui-light](verify-ui-light/README.md) | 租约内 Vite 浏览器直连 + 无头浏览器，验证主管理视图与 `?view=result` 结果弹窗 | `node verify-ui-light/run.mjs` |
 | [verify-ui-property](verify-ui-property/README.md) | 租约内固定种子 UI 状态机探索：覆盖计划 + 随机动作，每步断言非白屏与 0 console/page 错误 | `node verify-ui-property/run.mjs --seed 20261212 --steps 30` |
+| [verify-testdata](verify-testdata/README.md) | 生成器契约自检 + 租约内 `showcase` 实机装载 + `faults` 损坏降级负向验证 | `node verify-testdata/run.mjs` |
 | [verify-desktop-silent](verify-desktop-silent/README.md) | 租约内真实 release 桌面副本 + WebView2 CDP + `control_server`，验证零可见窗口、隔离数据与优雅关停 | `node verify-desktop-silent/run.mjs` |
 
 ## `eucli-run` 封装入口
@@ -21,15 +22,21 @@
 | 封装 | 串行动作 | 用途 |
 | --- | --- | --- |
 | `verify-static` | `atom-static-lint` → `atom-secret-scan` → `atom-version-check` | 静态检查、密钥扫描与版本一致性 |
-| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-rust` → `atom-test-secret-scan` | 构建脚本单测、前端治理契约单测、TS 属性测试、4 crate Rust 测试与密钥扫描单测 |
+| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-testdata` → `atom-test-rust` → `atom-test-secret-scan` | 构建脚本单测、前端治理契约单测、TS 属性测试、测试数据生成器/验证器单测、4 crate Rust 测试与密钥扫描单测 |
+| `verify-fast` | `verify-static` → `atom-test-property` → `atom-ui-light` | 提交前快速门禁：静态检查 + TS 属性测试 + 轻量界面直连 |
 | `verify-ui-fast` | `atom-ui-light` → `atom-ui-property` | 租约内轻量界面直连 + 固定种子 UI 状态机探索 |
 | `verify-e2e` | `atom-ui-light` → `atom-desktop-silent` | 租约内轻量界面直连 + 真实静默桌面双档实机验证 |
+| `verify-all` | `verify-static` → `verify-unit` → `verify-ui-fast` → `atom-inst-testdata` → `atom-desktop-silent` | 全量收口：静态、单测、属性测试、界面探索、测试数据实机与静默桌面验证 |
+
+单点能力：`testdata-list` 输出生成器能力清单；`atom-inst-testdata` 执行测试数据端到端验证（`node .dev-tools/general-verification-tools/verify-testdata/run.mjs`）。
 
 在仓库根运行封装：
 
 ```text
 eucli-run run quick-bar verify-static
 eucli-run run quick-bar verify-unit
+eucli-run run quick-bar verify-fast
+eucli-run run quick-bar verify-all
 ```
 
 也可直接用 `node scripts/run-eucli-actions.mjs` 调用同一套动作，封装统一按动作名串行执行，失败立即透传子进程非零退出码；封装可以嵌套引用其他封装，循环引用会被拒绝。

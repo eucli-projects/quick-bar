@@ -19,9 +19,11 @@ Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 +
 
 ```powershell
 node scripts/run-eucli-actions.mjs verify-static   # 静态检查 + 密钥扫描 + 版本一致性
-node scripts/run-eucli-actions.mjs verify-unit     # 前端/构建脚本单测 + TS 属性测试 + 4 crate Rust 测试 + 密钥扫描单测
+node scripts/run-eucli-actions.mjs verify-unit     # 单测 + TS 属性测试 + 测试数据生成器/验证器单测 + 4 crate Rust 测试 + 密钥扫描单测
+node scripts/run-eucli-actions.mjs verify-fast     # 提交流水线：静态检查 + TS 属性测试 + 轻量界面直连
 node scripts/run-eucli-actions.mjs verify-ui-fast  # 租约内轻量界面直连 + 固定种子 UI 状态机探索
 node scripts/run-eucli-actions.mjs verify-e2e      # 租约内轻量界面直连 + 真实静默桌面实机验证
+node scripts/run-eucli-actions.mjs verify-all      # 全量收口：静态/单测/界面/测试数据实机/静默桌面
 ```
 
 命令与原子说明见 [通用验证原子](.dev-tools/general-verification-tools/README.md)。
