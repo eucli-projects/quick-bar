@@ -1,0 +1,20 @@
+# 轻量界面直连档：eucli-inst 租约内拉起 Vite 浏览器直连服务。
+# 端口与临时目录全部来自租约；[protect] 要求运行前后源码工作区状态不变。
+version = 1
+app = "quick-bar-ui-light"
+
+[resources]
+ports = ["web"]
+
+[env]
+QUICK_BAR_BROWSER_DIRECT = "1"
+EUCLI_INST_PORT_WEB = "{{port.web}}"
+EUCLI_INST_TEMP_DIR = "{{dir.temp}}"
+
+[[process]]
+name = "web"
+cmd = ["node", "scripts/dev-web-harness.mjs"]
+ready = { http = "http://127.0.0.1:{{port.web}}/", timeout_ms = 60000 }
+
+[protect]
+git_clean = true

@@ -24,6 +24,9 @@ const INITIAL_TAURI_ADAPTER_FILES = [
   'src/main.tsx',
   'src/ResultPopupApp.tsx',
 ]
+// 唯一允许出现的新名字：把三处直接导入收敛为一处受控适配入口。
+// 它不能扩大豁免面——总豁免文件数必须严格不超过初始数量。
+const CONSOLIDATED_TAURI_ADAPTER_FILES = ['src/hostGateway.ts']
 const INITIAL_USE_EFFECT_FILES = [
   'src/ButtonManagerPage.tsx',
   'src/CapabilityBrowser.tsx',
@@ -94,10 +97,14 @@ describe('治理棘轮清单', () => {
   })
 
   it('白名单只允许收窄，任何新增豁免都会被拒绝', () => {
-    const initialTauriAdapterFiles = new Set(INITIAL_TAURI_ADAPTER_FILES)
+    const allowedTauriAdapterFiles = new Set([
+      ...INITIAL_TAURI_ADAPTER_FILES,
+      ...CONSOLIDATED_TAURI_ADAPTER_FILES,
+    ])
     const initialUseEffectFiles = new Set(INITIAL_USE_EFFECT_FILES)
     const initialTimerFiles = new Set(INITIAL_TIMER_FILES)
-    for (const file of ratchet.tauriAdapterFiles) expect(initialTauriAdapterFiles.has(file)).toBe(true)
+    for (const file of ratchet.tauriAdapterFiles) expect(allowedTauriAdapterFiles.has(file)).toBe(true)
+    expect(ratchet.tauriAdapterFiles.length).toBeLessThanOrEqual(INITIAL_TAURI_ADAPTER_FILES.length)
     for (const file of ratchet.useEffectOnlyFiles) expect(initialUseEffectFiles.has(file)).toBe(true)
     for (const file of ratchet.useEffectAndTimerFiles) {
       expect(initialUseEffectFiles.has(file)).toBe(true)
@@ -165,7 +172,18 @@ describe('ESLint 负向反证', () => {
     )
     expect(messages).toHaveLength(1)
     expect(messages[0]?.ruleId).toBe('no-restricted-imports')
-    expectGuidance(messages, '受控 @tauri-apps 适配隔离', 'directClient.ts')
+    expectGuidance(messages, '受控 @tauri-apps 适配隔离', 'hostGateway.ts')
+  })
+
+  it('收敛后的旧适配层与浏览器直连实现不再享有豁免', async () => {
+    for (const file of ['src/directClient.ts', 'src/browserDirect/core.ts']) {
+      const messages = await lintProbe(
+        file,
+        "import { invoke } from '@tauri-apps/api/core'\nexport const probe = invoke\n",
+      )
+      expect(messages).toHaveLength(1)
+      expect(messages[0]?.ruleId).toBe('no-restricted-imports')
+    }
   })
 
   it('已登记 useEffect 的文件仍拦截定时器', async () => {
@@ -215,7 +233,7 @@ describe('ESLint 负向反证', () => {
     expect(bothMessages).toHaveLength(0)
 
     const tauriMessages = await lintProbe(
-      'src/directClient.ts',
+      'src/hostGateway.ts',
       "import { invoke } from '@tauri-apps/api/core'\nexport const probe = invoke\n",
     )
     expect(tauriMessages).toHaveLength(0)

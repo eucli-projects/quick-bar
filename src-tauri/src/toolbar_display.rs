@@ -1,7 +1,6 @@
 use std::{path::PathBuf, sync::Mutex};
 
 use serde::{Deserialize, Serialize};
-use tauri::Manager;
 
 const CONFIG_FILE: &str = "quick-bar-display-mode.json";
 const DEFAULT_MODE: ToolbarDisplayMode = ToolbarDisplayMode::Shortcut;
@@ -163,8 +162,5 @@ fn save_mode(app: &tauri::AppHandle, mode: ToolbarDisplayMode) -> Result<(), Str
 }
 
 fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .app_config_dir()
-        .map(|dir| dir.join(CONFIG_FILE))
-        .map_err(|e| format!("读取 App 配置目录失败: {e}"))
+    Ok(crate::data_dir::resolve_config_dir(app)?.join(CONFIG_FILE))
 }

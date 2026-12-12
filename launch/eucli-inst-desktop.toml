@@ -1,0 +1,24 @@
+# 真实静默桌面档：eucli-inst 租约内托管 launch-desktop-silent.mjs。
+# 桌面二进制复制到租约临时目录后再启动；数据、配置、WebView2 与 CDP 端口全部落在租约内。
+# app_binary 由验证器通过 `--var app_binary=<编译产物绝对路径>` 注入。
+version = 1
+app = "quick-bar-desktop-silent"
+
+[resources]
+ports = ["cdp"]
+
+[env]
+QUICK_BAR_DESKTOP_BINARY = "{{var.app_binary}}"
+EUCLI_INST_INSTANCE = "{{instance}}"
+EUCLI_INST_DATA_DIR = "{{dir.data}}"
+EUCLI_INST_TEMP_DIR = "{{dir.temp}}"
+EUCLI_INST_PORT_CDP = "{{port.cdp}}"
+
+[[process]]
+name = "desktop"
+cmd = ["node", "scripts/launch-desktop-silent.mjs"]
+ready = { http = "http://127.0.0.1:{{port.cdp}}/json/version", timeout_ms = 60000 }
+
+[protect]
+paths = ["data", "webview2"]
+git_clean = true

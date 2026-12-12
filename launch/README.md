@@ -26,4 +26,24 @@
 - `pnpm run dev`（vite 配置）与 `pnpm run tauri:dev` 都按 `devServerPort` 对齐前端开发服务器端口。
 - 正式发版包从不包含这份文件。
 
+## `eucli-inst` 隔离验证清单
+
+本目录另有两份只服务自动化验证的 `eucli-inst` 清单，不参与宿主正常启动：
+
+| 清单 | 用途 | 隔离要点 |
+| --- | --- | --- |
+| `eucli-inst-ui.toml` | 轻量界面直连档，托管 `scripts/dev-web-harness.mjs` | `ports = ["web"]`；`QUICK_BAR_BROWSER_DIRECT=1` 只在该进程内启用受控浏览器适配层；Vite 依赖预构建缓存落在 `{{dir.temp}}`；`[protect] git_clean = true` |
+| `eucli-inst-desktop.toml` | 真实静默桌面档，托管 `scripts/launch-desktop-silent.mjs` | `ports = ["cdp"]`；桌面二进制复制到 `{{dir.temp}}/app/` 后启动；`dataDir`、`config/`、`webview2/` 全部落在 `{{dir.data}}`；`[protect] paths = ["data", "webview2"]` 且 `git_clean = true` |
+
+桌面档需要调用方注入桌主编译产物路径：
+
+```powershell
+eucli-inst run --repo . --manifest launch/eucli-inst-desktop.toml `
+  --var app_binary=<quick-bar.exe 的绝对路径> -- node <验证器>
+```
+
+两档清单由 `.dev-tools/general-verification-tools/verify-ui-light/run.mjs` 与
+`verify-desktop-silent/run.mjs` 自动调用；日常无需手工执行。验证入口与前置条件见
+[docs/development.md](../docs/development.md)。
+
 <!-- edm-dep: launch/launch.example.json @ 50be50b812aa -->
