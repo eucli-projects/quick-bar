@@ -2,7 +2,7 @@
 
 # verify-testdata：测试数据端到端验证
 
-把 `eucli-testdata` 生成的固化样本经真实 `eucli-inst` 桌面租约灌入隔离 `dataDir`，用真实静默 `quick-bar.exe` + WebView2 CDP 核验界面与后台装载结果，并在独立租约内对损坏偏好配置与损坏 `registry.json` 执行负向验证。纯 Node ESM、零第三方依赖。
+把 `eucli-testdata` 生成的固化样本经真实 `eucli-inst` 桌面租约灌入隔离 `dataDir`，用真实静默 `quick-bar.exe` + WebView2 CDP 核验界面与后台装载结果，并在独立租约内对损坏偏好配置与损坏 `action-buttons.json` 执行负向验证。纯 Node ESM、零第三方依赖。
 
 ## 命令
 
@@ -27,14 +27,14 @@ node .dev-tools/general-verification-tools/verify-testdata/run.mjs --skip-build
    - 空路径、仓库源码树、仓库祖先、文件系统根、系统目录、用户主目录、`%APPDATA%` / `%LOCALAPPDATA%`、已存在文件、符号链接/目录联接与 UNC 路径全部以退出码 `2` 拒绝且不落盘。
 2. **showcase 实机装载**（`eucli-inst run --manifest launch/eucli-inst-desktop.toml`）：
    - 启动器在拉起应用前把 `showcase` 的 `data/` 与 `config/` 合并进租约目录（`QUICK_BAR_TESTDATA_SEED_DIR`）；
-   - `quick_bar_backend_request("quickBar.registry.list")` 返回全部 6 个固化按钮；
-   - 按钮管理页 DOM 的标题、启用/停用状态、`direct` / `lazySelect` 模式与来源摘要逐项一致；
+   - `quick_bar_backend_request("quickBar.buttons.list")` 返回全部 6 个固化按钮；
+   - 按钮管理页 DOM 的标题、启用/停用状态、直接执行/固定+临时/临时填写模式与来源摘要逐项一致；
    - 设置页展示从 `<lease dataDir>/config` 读回的结果窗偏好与隔离数据目录；
    - 显示时机保持 `shortcut`、快捷键保持隔离组合，Win32 可见应用窗口数 `0`，`console.error = 0`，`pageerror = 0`。
 3. **faults 负向验证**（第二个隔离租约）：
    - 冻结样本落盘后记录全量 SHA256 基线；
    - 损坏的 `quick-bar-display-mode.json` / `quick-bar-result-window.json` 使宿主安全降级到默认值，并在设置页如实展示解析错误，不崩溃、不弹窗；
-   - 应用启动后再注入损坏 `registry.json`，`registry.list` 返回明确可读的解析错误，按钮管理页展示该错误，磁盘上的损坏原文件摘要保持不变；
+   - 应用启动后再注入损坏 `action-buttons.json`，`quickBar.buttons.list` 返回明确可读的解析错误，按钮管理页展示该错误，磁盘上的损坏原文件摘要保持不变；
    - 结束时重新计算 `faults` 与 `showcase` 样本摘要，要求零篡改且健康数据完好。
 4. **收尾硬核验**：优雅关停后进程退净、CDP 端口关闭、本次租约释放、租约临时目录无进程引用、源码工作区前后一致。
 

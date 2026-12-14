@@ -42,7 +42,7 @@ const PAGE_LABELS = ['设置', '已注册管理', '能力浏览']
 const PAGE_ROOTS = {
   设置: 'section[aria-label="Quick Bar 设置"]',
   已注册管理: 'section[aria-label="已注册按钮管理"]',
-  能力浏览: 'section[aria-label="能力浏览"]',
+  能力浏览: 'section[aria-label="服务发现与动作注册"]',
 }
 
 const PLAN = [
@@ -103,8 +103,8 @@ const INSPECT_EXPRESSION = `(() => {
     hasNav: !!document.querySelector('.quickbar-topbar-nav'),
     activePage: activeNav ? (activeNav.getAttribute('aria-label') || '') : '',
     hasSettingsRoot: !!document.querySelector('section[aria-label="Quick Bar 设置"]'),
-    hasCapabilityRoot: !!document.querySelector('section[aria-label="能力浏览"]'),
-    hasCapabilityLoading: !!document.querySelector('section[aria-label="能力列表加载中"]'),
+    hasCapabilityRoot: !!document.querySelector('section[aria-label="服务发现与动作注册"]'),
+    hasCapabilityLoading: !!document.querySelector('section[aria-label="服务列表加载中"]'),
     hasButtonManagerRoot: !!document.querySelector('section[aria-label="已注册按钮管理"]'),
     activeTab: activeTab ? (activeTab.textContent || '').trim() : '',
     dialogOpen: !!document.querySelector('[role="dialog"]'),
@@ -214,10 +214,10 @@ async function ensurePage(connection, pageLabel) {
   if (pageLabel === '能力浏览') {
     await waitForExpression(
       connection,
-      `!!document.querySelector('section[aria-label="能力浏览"]')
-        || !!document.querySelector('section[aria-label="无可用能力"]')
+      `!!document.querySelector('section[aria-label="服务发现与动作注册"]')
+        || !!document.querySelector('section[aria-label="无可用服务"]')
         || !!document.querySelector('.quickbar-error-card')`,
-      { timeoutMs: 20_000, description: '能力清单读取完成' },
+      { timeoutMs: 20_000, description: '服务发现列表读取完成' },
     )
   }
   if (pageLabel === '已注册管理') {
@@ -255,10 +255,10 @@ async function ensureSettingsTab(connection, tabLabel) {
 async function closeCapabilityDialog(connection) {
   const open = await evaluate(connection, `!!document.querySelector('[role="dialog"]')`)
   if (!open) return
-  await clickByAriaLabel(connection, '关闭能力选择')
+  await clickByAriaLabel(connection, '关闭动作选择')
   await waitForExpression(connection, `!document.querySelector('[role="dialog"]')`, {
     timeoutMs: 15_000,
-    description: '关闭能力弹窗',
+    description: '关闭动作弹窗',
   })
 }
 
@@ -267,17 +267,17 @@ async function ensureCapabilityDialog(connection) {
   if (state.dialogOpen) return
   await ensurePage(connection, '能力浏览')
   const clicked = await evaluate(connection, `(() => {
-    const card = document.querySelector('.quickbar-app-card-main:not([disabled])')
-    if (!card) return false
-    card.click()
+    const button = document.querySelector('.quickbar-app-card .quickbar-capability-card-actions button:not([disabled])')
+    if (!button) return false
+    button.click()
     return true
   })()`)
-  if (clicked !== true) throw new VerificationError('未找到可打开的能力应用卡片')
+  if (clicked !== true) throw new VerificationError('未找到可连接的服务版本按钮')
   await waitForExpression(
     connection,
     `!!document.querySelector('[role="dialog"]')
       && !!document.querySelector('.quickbar-icon-picker-search input')`,
-    { timeoutMs: 20_000, description: '能力注册弹窗' },
+    { timeoutMs: 20_000, description: '动作注册弹窗' },
   )
 }
 
@@ -293,18 +293,33 @@ async function selectCapabilityIndex(connection, index) {
   await sleep(STEP_SETTLE_MS)
 }
 
-async function waitForCapabilityConfig(connection) {
+async function waitForCapabilityConfig(connection, { selectFirstOption = false } = {}) {
   await waitForExpression(
     connection,
     `(() => {
       const detail = document.querySelector('.quickbar-capability-modal-detail')
       if (!detail) return false
       if (detail.querySelector('.quickbar-capability-field-loading')) return false
-      const selects = Array.from(detail.querySelectorAll('.quickbar-capability-config-fields select'))
-      return selects.every(select => select.value !== '')
+      return true
     })()`,
-    { timeoutMs: 20_000, description: '能力配置就绪' },
+    { timeoutMs: 20_000, description: '动作参数配置就绪' },
   )
+  if (selectFirstOption) {
+    await evaluate(connection, `(() => {
+      const detail = document.querySelector('.quickbar-capability-modal-detail')
+      if (!detail) return
+      const selects = Array.from(detail.querySelectorAll('.quickbar-capability-config-fields select'))
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set
+      for (const select of selects) {
+        if (select.value !== '') continue
+        const firstOption = Array.from(select.options).find(opt => opt.value !== '')
+        if (!firstOption) continue
+        setter.call(select, firstOption.value)
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+    })()`)
+    await sleep(STEP_SETTLE_MS)
+  }
 }
 
 const ICON_FILTER_STATS_EXPRESSION = `(() => {
@@ -436,7 +451,7 @@ async function registerCapabilityButton(connection, random, options) {
     connection,
     '.quickbar-capability-modal-list button',
   )
-  if (capabilityCount < 1) throw new VerificationError('能力弹窗没有可注册能力')
+  if (capabilityCount < 1) throw new VerificationError('动作弹窗没有可注册动作')
   const mode = options?.mode === 'lazySelect' ? 'lazySelect' : 'direct'
   let selectedIndex = Math.floor(random() * capabilityCount) % capabilityCount
   if (mode === 'lazySelect') {
@@ -444,30 +459,30 @@ async function registerCapabilityButton(connection, random, options) {
     for (let index = 0; index < capabilityCount; index += 1) {
       await selectCapabilityIndex(connection, index)
       const hasLazyButton = await evaluate(connection, `Array.from(
-        document.querySelectorAll('.quickbar-capability-card-actions button'),
-      ).some(node => (node.textContent || '').includes('注册为临时选择'))`)
+        document.querySelectorAll('.quickbar-capability-modal .quickbar-capability-card-actions button'),
+      ).some(node => (node.textContent || '').includes('全部临时填写并注册'))`)
       if (hasLazyButton) {
         selectedIndex = index
         break
       }
     }
-    if (selectedIndex < 0) throw new VerificationError('没有支持临时选择注册的能力')
+    if (selectedIndex < 0) throw new VerificationError('没有支持临时填写注册的动作')
   } else {
     await selectCapabilityIndex(connection, selectedIndex)
   }
-  await waitForCapabilityConfig(connection)
-  const label = mode === 'lazySelect' ? '注册为临时选择' : '注册为悬浮栏按钮'
+  await waitForCapabilityConfig(connection, { selectFirstOption: mode === 'direct' })
+  const label = mode === 'lazySelect' ? '全部临时填写并注册' : '注册为悬浮栏按钮'
   await waitForExpression(
     connection,
     `(() => {
-      const button = Array.from(document.querySelectorAll('.quickbar-capability-card-actions button'))
+      const button = Array.from(document.querySelectorAll('.quickbar-capability-modal .quickbar-capability-card-actions button'))
         .find(node => (node.textContent || '').includes(${JSON.stringify(label)}))
       return !!button && !button.disabled
     })()`,
     { timeoutMs: 15_000, description: `注册按钮可点击：${label}` },
   )
   const clicked = await evaluate(connection, `(() => {
-    const button = Array.from(document.querySelectorAll('.quickbar-capability-card-actions button'))
+    const button = Array.from(document.querySelectorAll('.quickbar-capability-modal .quickbar-capability-card-actions button'))
       .find(node => (node.textContent || '').includes(${JSON.stringify(label)}))
     if (!button) return false
     button.click()
@@ -476,7 +491,7 @@ async function registerCapabilityButton(connection, random, options) {
   if (clicked !== true) throw new VerificationError(`未点击到注册按钮：${label}`)
   await waitForExpression(
     connection,
-    `(document.body.innerText || '').includes('已注册：')`,
+    `(document.body.innerText || '').includes('已注册按钮：')`,
     { timeoutMs: 20_000, description: `注册成功：${label}` },
   )
   const message = String(

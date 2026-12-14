@@ -1,68 +1,88 @@
 // registry-buttons：6 个高质量固化快捷按钮。
-// 覆盖 direct / lazySelect 双形态、启用 / 停用状态、不同 Lucide 图标，
-// 以及带 config / configFields 的典型场景；ID 与内容确定性固化。
+// 覆盖直接执行 / 固定+临时 / 临时填写三种形态、启用 / 停用状态、不同 Lucide 图标，
+// 与新版 text-selection.actions@1.0.0 action-buttons.json 契约对齐；ID 与内容确定性固化。
 // 纯 Node ESM，零第三方依赖。
-import { BASE_TIMESTAMP } from '../constants.mjs'
+import {
+  BASE_TIMESTAMP,
+  TEXT_SELECTION_PROTOCOL,
+  TEXT_SELECTION_VERSION,
+} from '../constants.mjs'
 
 const CREATED_AT = BASE_TIMESTAMP
 
-/** 每个固定按钮的完整持久化结构：与 registry.rs 的 RegistryButton 对齐。 */
+/** 每个固定按钮的完整持久化结构：与 action_buttons.rs 的 ActionButton 对齐。 */
 export const FIXED_BUTTONS = Object.freeze([
   {
     id: 'btn-fixed-translate',
-    app: { id: 'demo-translate', name: '演示翻译' },
     appId: 'demo-translate',
-    capabilityId: 'translate',
+    appName: '演示翻译',
+    protocol: TEXT_SELECTION_PROTOCOL,
+    version: TEXT_SELECTION_VERSION,
+    actionId: 'translate',
+    selectionParam: 'text',
     title: '翻译选中文本',
     icon: 'languages',
-    mode: 'direct',
-    config: { target: 'zh-CN', tone: 'natural' },
-    configFields: [],
+    fixedArguments: { target: 'zh-CN', tone: 'natural' },
+    promptParameters: [],
     enabled: true,
     createdAt: CREATED_AT,
   },
   {
     id: 'btn-fixed-polish',
-    app: { id: 'demo-writing', name: '演示写作' },
     appId: 'demo-writing',
-    capabilityId: 'polish',
+    appName: '演示写作',
+    protocol: TEXT_SELECTION_PROTOCOL,
+    version: TEXT_SELECTION_VERSION,
+    actionId: 'polish',
+    selectionParam: 'text',
     title: '润色选中文本',
     icon: 'wand-sparkles',
-    mode: 'direct',
-    config: { style: 'concise' },
-    configFields: [],
+    fixedArguments: { style: 'concise' },
+    promptParameters: [],
     enabled: true,
     createdAt: CREATED_AT,
   },
   {
     id: 'btn-fixed-explain',
-    app: { id: 'demo-summary', name: '演示摘要' },
     appId: 'demo-summary',
-    capabilityId: 'explain',
+    appName: '演示摘要',
+    protocol: TEXT_SELECTION_PROTOCOL,
+    version: TEXT_SELECTION_VERSION,
+    actionId: 'explain',
+    selectionParam: 'text',
     title: '解释选中文本',
     icon: 'book-open',
-    mode: 'direct',
-    config: { depth: 'brief' },
-    configFields: [],
+    fixedArguments: { depth: 'brief' },
+    promptParameters: [],
     enabled: false,
     createdAt: CREATED_AT,
   },
   {
     id: 'btn-fixed-summarize',
-    app: { id: 'demo-summary', name: '演示摘要' },
     appId: 'demo-summary',
-    capabilityId: 'summarize',
+    appName: '演示摘要',
+    protocol: TEXT_SELECTION_PROTOCOL,
+    version: TEXT_SELECTION_VERSION,
+    actionId: 'summarize',
+    selectionParam: 'text',
     title: '总结选中文本',
     icon: 'file-text',
-    mode: 'lazySelect',
-    config: {},
-    configFields: [
+    fixedArguments: { format: 'bullet' },
+    promptParameters: [
       {
-        id: 'length',
+        name: 'length',
         label: '摘要长度',
-        type: 'select',
-        options: ['short', 'medium', 'detailed'],
+        type: 'string',
+        required: true,
         default: 'short',
+        valueSource: {
+          kind: 'static',
+          options: [
+            { value: 'short', label: '简短' },
+            { value: 'medium', label: '适中' },
+            { value: 'detailed', label: '详细' },
+          ],
+        },
       },
     ],
     enabled: true,
@@ -70,20 +90,30 @@ export const FIXED_BUTTONS = Object.freeze([
   },
   {
     id: 'btn-fixed-analyze-code',
-    app: { id: 'demo-code', name: '演示代码' },
     appId: 'demo-code',
-    capabilityId: 'analyze-code',
+    appName: '演示代码',
+    protocol: TEXT_SELECTION_PROTOCOL,
+    version: TEXT_SELECTION_VERSION,
+    actionId: 'analyze-code',
+    selectionParam: 'text',
     title: '分析代码片段',
     icon: 'code-2',
-    mode: 'lazySelect',
-    config: {},
-    configFields: [
+    fixedArguments: {},
+    promptParameters: [
       {
-        id: 'targetLanguage',
+        name: 'targetLanguage',
         label: '目标语言',
-        type: 'select',
-        options: ['TypeScript', 'Python', 'Rust'],
+        type: 'string',
+        required: true,
         default: 'TypeScript',
+        valueSource: {
+          kind: 'static',
+          options: [
+            { value: 'TypeScript', label: 'TypeScript' },
+            { value: 'Python', label: 'Python' },
+            { value: 'Rust', label: 'Rust' },
+          ],
+        },
       },
     ],
     enabled: true,
@@ -91,20 +121,29 @@ export const FIXED_BUTTONS = Object.freeze([
   },
   {
     id: 'btn-fixed-rewrite',
-    app: { id: 'demo-writing', name: '演示写作' },
     appId: 'demo-writing',
-    capabilityId: 'rewrite',
+    appName: '演示写作',
+    protocol: TEXT_SELECTION_PROTOCOL,
+    version: TEXT_SELECTION_VERSION,
+    actionId: 'rewrite',
+    selectionParam: 'text',
     title: '改写选中文本',
     icon: 'pencil-line',
-    mode: 'lazySelect',
-    config: {},
-    configFields: [
+    fixedArguments: {},
+    promptParameters: [
       {
-        id: 'tone',
+        name: 'tone',
         label: '改写语气',
-        type: 'select',
-        options: ['formal', 'casual'],
+        type: 'string',
+        required: true,
         default: 'formal',
+        valueSource: {
+          kind: 'static',
+          options: [
+            { value: 'formal', label: '正式' },
+            { value: 'casual', label: '轻松' },
+          ],
+        },
       },
     ],
     enabled: false,
@@ -122,6 +161,6 @@ export function buildRegistryButtons() {
 export const registryButtonsTopic = {
   name: 'registry-buttons',
   scope: 'data',
-  description: '6 个固化快捷按钮：direct/lazySelect 双形态、启停状态、图标与配置全覆盖',
+  description: '6 个固化快捷按钮：直接/固定+临时/临时填写三形态、启停状态与新版协议契约全覆盖',
   build: buildRegistryButtons,
 }

@@ -9,11 +9,11 @@ import { VerificationError } from '../../lib/runtime.mjs'
 
 export const FAULT_DISPLAY_MODE_SAMPLE = 'corrupt-config/display-mode-invalid-json/config/quick-bar-display-mode.json'
 export const FAULT_RESULT_WINDOW_SAMPLE = 'corrupt-config/result-window-invalid-json/config/quick-bar-result-window.json'
-export const FAULT_REGISTRY_SAMPLE = 'corrupt-registry/invalid-json/data/registry.json'
+export const FAULT_REGISTRY_SAMPLE = 'corrupt-registry/invalid-json/data/action-buttons.json'
 
 export const DISPLAY_MODE_ERROR_FRAGMENT = '解析显示方式配置失败'
 export const RESULT_WINDOW_ERROR_FRAGMENT = '解析结果窗设置失败'
-export const REGISTRY_ERROR_FRAGMENT = '解析按钮数据失败'
+export const REGISTRY_ERROR_FRAGMENT = '解析动作按钮数据失败'
 
 function requireFile(filePath) {
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {

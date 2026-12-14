@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { CircleOff, PencilLine, Plus, Power, Save, Trash2, X } from 'lucide-react'
-import { fetchRegistryButtons, removeRegistryButton, updateRegistryButton } from './registryClient'
-import type { DirectClient, RegistryButton } from './types'
+import { fetchActionButtons, removeActionButton, updateActionButton } from './actionButtonsClient'
+import type { ActionButton, DirectClient } from './types'
 import { ButtonIconPicker } from './ButtonIconPicker'
 import { ButtonIconGlyph, randomButtonIconId, resolveButtonIconId } from './buttonIcons'
 import { QuickActionButton } from './QuickActionButton'
@@ -19,19 +19,19 @@ type ButtonBusyState = {
 } | null
 
 export function ButtonManagerPage({ client, onOpenCapabilities }: ButtonManagerPageProps) {
-  const [buttons, setButtons] = React.useState<RegistryButton[] | null>(null)
+  const [buttons, setButtons] = React.useState<ActionButton[] | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState<ButtonBusyState>(null)
   const [confirmingDeleteId, setConfirmingDeleteId] = React.useState<string | null>(null)
   const [titleDrafts, setTitleDrafts] = React.useState<Record<string, string>>({})
   const [iconDrafts, setIconDrafts] = React.useState<Record<string, string>>({})
-  const [editingIconButton, setEditingIconButton] = React.useState<RegistryButton | null>(null)
+  const [editingIconButton, setEditingIconButton] = React.useState<ActionButton | null>(null)
 
   React.useEffect(() => {
     let cancelled = false
     setError(null)
     setConfirmingDeleteId(null)
-    void fetchRegistryButtons(client)
+    void fetchActionButtons(client)
       .then(list => {
         if (!cancelled) {
           setButtons(list)
@@ -47,21 +47,21 @@ export function ButtonManagerPage({ client, onOpenCapabilities }: ButtonManagerP
     }
   }, [client])
 
-  const replaceButton = React.useCallback((nextButton: RegistryButton) => {
-    setButtons(current => current?.map(button => button.id === nextButton.id ? nextButton : button) ?? current)
+  const replaceButton = React.useCallback((nextButton: ActionButton) => {
+    setButtons(current => current?.map(button => (button.id === nextButton.id ? nextButton : button)) ?? current)
     setTitleDrafts(current => ({ ...current, [nextButton.id]: nextButton.title }))
     setIconDrafts(current => ({ ...current, [nextButton.id]: nextButton.icon }))
   }, [])
 
-  const updateTitleDraft = React.useCallback((button: RegistryButton, value: string) => {
+  const updateTitleDraft = React.useCallback((button: ActionButton, value: string) => {
     setTitleDrafts(current => ({ ...current, [button.id]: value }))
   }, [])
 
-  const updateIconDraft = React.useCallback((button: RegistryButton, value: string) => {
+  const updateIconDraft = React.useCallback((button: ActionButton, value: string) => {
     setIconDrafts(current => ({ ...current, [button.id]: value }))
   }, [])
 
-  const renameButton = React.useCallback(async (button: RegistryButton) => {
+  const renameButton = React.useCallback(async (button: ActionButton) => {
     const nextTitle = (titleDrafts[button.id] ?? button.title).trim()
     if (!nextTitle) {
       setError('按钮名称不能为空')
@@ -72,7 +72,7 @@ export function ButtonManagerPage({ client, onOpenCapabilities }: ButtonManagerP
     setError(null)
     setConfirmingDeleteId(null)
     try {
-      replaceButton(await updateRegistryButton(client, { id: button.id, title: nextTitle }))
+      replaceButton(await updateActionButton(client, { id: button.id, title: nextTitle }))
     } catch (e) {
       setError(errorMessage(e, '修改按钮名称失败'))
     } finally {
@@ -80,13 +80,13 @@ export function ButtonManagerPage({ client, onOpenCapabilities }: ButtonManagerP
     }
   }, [client, replaceButton, titleDrafts])
 
-  const toggleButton = React.useCallback(async (button: RegistryButton) => {
+  const toggleButton = React.useCallback(async (button: ActionButton) => {
     const nextEnabled = button.enabled === false
     setBusy({ id: button.id, action: 'toggle' })
     setError(null)
     setConfirmingDeleteId(null)
     try {
-      replaceButton(await updateRegistryButton(client, { id: button.id, enabled: nextEnabled }))
+      replaceButton(await updateActionButton(client, { id: button.id, enabled: nextEnabled }))
     } catch (e) {
       setError(errorMessage(e, nextEnabled ? '启用按钮失败' : '停用按钮失败'))
     } finally {
@@ -94,12 +94,12 @@ export function ButtonManagerPage({ client, onOpenCapabilities }: ButtonManagerP
     }
   }, [client, replaceButton])
 
-  const deleteButton = React.useCallback(async (button: RegistryButton) => {
+  const deleteButton = React.useCallback(async (button: ActionButton) => {
     setBusy({ id: button.id, action: 'delete' })
     setError(null)
     setConfirmingDeleteId(null)
     try {
-      await removeRegistryButton(client, button.id)
+      await removeActionButton(client, button.id)
       setButtons(current => current?.filter(item => item.id !== button.id) ?? current)
       setTitleDrafts(current => {
         const next = { ...current }
@@ -119,7 +119,7 @@ export function ButtonManagerPage({ client, onOpenCapabilities }: ButtonManagerP
     }
   }, [client])
 
-  const editIconButton = React.useCallback((button: RegistryButton) => {
+  const editIconButton = React.useCallback((button: ActionButton) => {
     setEditingIconButton(button)
     setConfirmingDeleteId(null)
   }, [])
@@ -129,7 +129,7 @@ export function ButtonManagerPage({ client, onOpenCapabilities }: ButtonManagerP
     setBusy({ id: editingIconButton.id, action: 'icon' })
     setError(null)
     try {
-      replaceButton(await updateRegistryButton(client, {
+      replaceButton(await updateActionButton(client, {
         id: editingIconButton.id,
         icon: resolveButtonIconId(iconDrafts[editingIconButton.id] ?? editingIconButton.icon, editingIconButton.id),
       }))
@@ -182,8 +182,8 @@ export function ButtonManagerPage({ client, onOpenCapabilities }: ButtonManagerP
       ) : buttons.length === 0 ? (
         <article className="quickbar-panel quickbar-empty-panel">
           <h3>还没有已注册按钮</h3>
-          <p>先到能力浏览页选择一个能力，把它注册成 Quick Bar 按钮。</p>
-          <QuickActionButton variant="primary" icon={<Plus size={15} />} onClick={onOpenCapabilities}>去能力浏览注册</QuickActionButton>
+          <p>请前往服务浏览页发现划词动作服务并注册新版按钮（旧版协议按钮不会自动导入）。</p>
+          <QuickActionButton variant="primary" icon={<Plus size={15} />} onClick={onOpenCapabilities}>去服务浏览注册</QuickActionButton>
         </article>
       ) : (
         <div className="quickbar-button-list">
@@ -210,7 +210,7 @@ export function ButtonManagerPage({ client, onOpenCapabilities }: ButtonManagerP
 }
 
 function ButtonCard(props: {
-  button: RegistryButton
+  button: ActionButton
   busy: ButtonBusyAction | null
   confirmingDelete: boolean
   titleDraft: string
@@ -237,7 +237,7 @@ function ButtonCard(props: {
             <span className="quickbar-button-card-title">{button.title}</span>
           </div>
           <p className="quickbar-button-card-meta quickbar-button-card-source">
-            <span>来源：{appName(button)} / {button.capabilityId}</span>
+            <span>来源：{button.appName || button.appId} ({button.protocol}@{button.version}) / {button.actionId}</span>
             <span className={buttonModeClassName(button)}>{buttonModeLabel(button)}</span>
           </p>
           <p className="quickbar-button-card-meta">注册时间：{formatCreatedAt(button.createdAt)}</p>
@@ -278,25 +278,23 @@ function ButtonCard(props: {
   )
 }
 
-function titleDraftsFromButtons(buttons: RegistryButton[]): Record<string, string> {
+function titleDraftsFromButtons(buttons: ActionButton[]): Record<string, string> {
   return Object.fromEntries(buttons.map(button => [button.id, button.title]))
 }
 
-function iconDraftsFromButtons(buttons: RegistryButton[]): Record<string, string> {
+function iconDraftsFromButtons(buttons: ActionButton[]): Record<string, string> {
   return Object.fromEntries(buttons.map(button => [button.id, button.icon]))
 }
 
-function appName(button: RegistryButton): string {
-  const name = button.app.name
-  return typeof name === 'string' && name.trim() ? name : button.appId
+function buttonModeLabel(button: ActionButton): string {
+  const hasPrompt = button.promptParameters.length > 0
+  const hasFixed = Object.keys(button.fixedArguments || {}).length > 0
+  if (!hasPrompt) return '直接执行'
+  return hasFixed ? '固定 + 临时' : '临时填写'
 }
 
-function buttonModeLabel(button: RegistryButton): string {
-  return button.mode === 'lazySelect' ? '临时选择' : '直接'
-}
-
-function buttonModeClassName(button: RegistryButton): string {
-  return button.mode === 'lazySelect'
+function buttonModeClassName(button: ActionButton): string {
+  return button.promptParameters.length > 0
     ? 'quickbar-button-mode-badge quickbar-button-mode-badge-lazy'
     : 'quickbar-button-mode-badge quickbar-button-mode-badge-direct'
 }

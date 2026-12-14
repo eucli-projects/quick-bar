@@ -2,13 +2,14 @@
  * 浏览器直连档的内存态确定性夹具。
  *
  * 只在 Vite 浏览器直连服务里替换 `@tauri-apps/*`，正式 Tauri 运行不加载本模块。
- * 状态机覆盖主管理视图与结果弹窗视图依赖的全部命令，保证界面链路可被真实驱动。
+ * 状态机覆盖主管理视图与结果弹窗视图依赖的全部新版协议命令，保证界面链路可被真实驱动。
  */
-import type { HostCapabilityConfigField, HostCapabilityItem } from '../hostCapabilityClient'
+import type { ActionDescriptor, ActionOptionItem, ParameterDescriptor } from '../actionParameters'
+import { TEXT_SELECTION_PROTOCOL } from '../serviceCatalog'
 import type {
+  ActionButton,
   DataDirStatus,
   FwLaunchInfo,
-  RegistryButton,
   ResultPopupPayload,
   ResultWindowCloseMode,
   ResultWindowDisplayMode,
@@ -22,67 +23,114 @@ export type BrowserDirectEventListener = (payload: unknown) => void
 
 const DATA_DIR = 'C:/eucli-inst/quick-bar-browser-direct/data'
 const FIXED_TIME = '2026-01-02T03:04:05.000Z'
-const DEMO_APP = { id: 'demo-app', name: '演示应用' }
 const LAUNCH_INFO: FwLaunchInfo = { launched: false, standalone: true, mode: 'standalone' }
 
-const TRANSLATE_FIELDS: HostCapabilityConfigField[] = [
-  { id: 'target', label: '目标语言', optionSource: 'languages', required: true },
+const DEMO_PROVIDERS = [
+  {
+    appId: 'demo-app',
+    name: '演示应用',
+    versions: ['1.0.0'],
+  },
 ]
 
-const CAPABILITIES: HostCapabilityItem[] = [
+const TRANSLATE_PARAMS: ParameterDescriptor[] = [
   {
-    app: { ...DEMO_APP },
-    appId: 'demo-app',
-    appName: '演示应用',
-    capabilityId: 'translate',
-    title: '文本翻译',
-    icon: 'languages',
+    name: 'text',
+    label: '待翻译文本',
+    type: 'string',
+    required: true,
+    valueSource: { kind: 'free' },
+  },
+  {
+    name: 'targetLang',
+    label: '目标语言',
+    type: 'string',
+    required: true,
+    valueSource: {
+      kind: 'dynamic',
+      dependsOn: [],
+      supportsSearch: true,
+      supportsPagination: true,
+    },
+  },
+]
+
+const DEMO_ACTIONS: ActionDescriptor[] = [
+  {
+    id: 'translate',
+    name: '文本翻译',
     description: '把选中文本翻译成目标语言。',
-    configFields: TRANSLATE_FIELDS.map(field => ({ ...field })),
+    selectionParam: 'text',
+    parameters: TRANSLATE_PARAMS,
+    output: {
+      hasData: true,
+      textOptional: true,
+      description: '返回翻译动作 ID 与结果元数据',
+      schema: {
+        type: 'object',
+        required: ['actionId'],
+        properties: {
+          actionId: { type: 'string' },
+        },
+      },
+    },
   },
   {
-    app: { ...DEMO_APP },
-    appId: 'demo-app',
-    appName: '演示应用',
-    capabilityId: 'summarize',
-    title: '文本总结',
-    icon: 'file-text',
+    id: 'summarize',
+    name: '文本总结',
     description: '把选中文本压缩成一句话。',
+    selectionParam: 'text',
+    parameters: [
+      {
+        name: 'text',
+        label: '待总结文本',
+        type: 'string',
+        required: true,
+        valueSource: { kind: 'free' },
+      },
+    ],
+    output: { hasData: false, textOptional: true },
   },
 ]
 
-const OPTIONS: Record<string, Array<{ value: string; label: string }>> = {
-  languages: [
+const DEMO_OPTIONS: Record<string, ActionOptionItem[]> = {
+  'translate:targetLang': [
     { value: 'zh-CN', label: '简体中文' },
     { value: 'en', label: 'English' },
+    { value: 'ja', label: '日本語' },
+    { value: 'fr', label: 'Français' },
   ],
 }
 
-function initialButtons(): RegistryButton[] {
+function initialButtons(): ActionButton[] {
   return [
     {
       id: 'browser-button-1',
-      app: { ...DEMO_APP },
       appId: 'demo-app',
-      capabilityId: 'translate',
+      appName: '演示应用',
+      protocol: TEXT_SELECTION_PROTOCOL,
+      version: '1.0.0',
+      actionId: 'translate',
+      selectionParam: 'text',
       title: '翻译选中文本',
       icon: 'languages',
-      mode: 'direct',
-      config: { target: 'zh-CN' },
-      configFields: TRANSLATE_FIELDS.map(field => ({ ...field })),
+      fixedArguments: { targetLang: 'zh-CN' },
+      promptParameters: [],
       enabled: true,
       createdAt: FIXED_TIME,
     },
     {
       id: 'browser-button-2',
-      app: { ...DEMO_APP },
       appId: 'demo-app',
-      capabilityId: 'summarize',
-      title: '总结选中文本',
+      appName: '演示应用',
+      protocol: TEXT_SELECTION_PROTOCOL,
+      version: '1.0.0',
+      actionId: 'translate',
+      selectionParam: 'text',
+      title: '临时选语言翻译',
       icon: 'file-text',
-      mode: 'lazySelect',
-      config: {},
-      configFields: [],
+      fixedArguments: {},
+      promptParameters: [structuredClone(TRANSLATE_PARAMS[1])],
       enabled: true,
       createdAt: FIXED_TIME,
     },
@@ -159,7 +207,6 @@ export class BrowserDirectState {
         this.displayMode = parseDisplayMode(args.mode)
         return this.displayModeStatus()
       case 'set_quick_bar_result_window_preferences': {
-        // 先解析全部字段再落状态：任一非法值都必须保持旧状态不变。
         const displayMode = parseResultWindowDisplayMode(args.displayMode)
         const closeMode = parseResultWindowCloseMode(args.closeMode)
         this.resultWindowDisplayMode = displayMode
@@ -194,59 +241,90 @@ export class BrowserDirectState {
     switch (method) {
       case 'quickBar.health':
         return { ok: true, dataDir: DATA_DIR, time: FIXED_TIME }
-      case 'quickBar.registry.list':
+      case 'quickBar.buttons.list':
         return this.buttons.map(button => structuredClone(button))
-      case 'quickBar.registry.add':
+      case 'quickBar.buttons.add':
         return this.addButton(params)
-      case 'quickBar.registry.update':
+      case 'quickBar.buttons.update':
         return this.updateButton(params)
-      case 'quickBar.registry.remove':
+      case 'quickBar.buttons.remove':
         return this.removeButton(params)
-      case 'quickBar.capability.list':
+      case 'quickBar.services.discover':
         return {
-          capabilities: CAPABILITIES.map(item => structuredClone(item)),
+          protocol: String(params.protocol || TEXT_SELECTION_PROTOCOL),
+          providers: DEMO_PROVIDERS.map(provider => structuredClone(provider)),
           errors: [],
         }
-      case 'quickBar.capability.options': {
-        const source = String(params.optionSource ?? '')
-        const options = OPTIONS[source]
-        if (!options) throw new Error(`未知选项来源: ${source}`)
+      case 'quickBar.services.listActions':
         return {
-          appId: String(asRecord(params.app).id ?? ''),
-          capabilityId: String(params.capabilityId ?? ''),
-          response: {},
-          options: options.map(option => ({ ...option })),
+          protocol: String(params.protocol || TEXT_SELECTION_PROTOCOL),
+          version: String(params.version || '1.0.0'),
+          actions: DEMO_ACTIONS.map(action => structuredClone(action)),
+        }
+      case 'quickBar.services.queryOptions': {
+        const key = `${String(params.actionId ?? '')}:${String(params.parameter ?? '')}`
+        const allOptions = DEMO_OPTIONS[key]
+        if (!allOptions) throw new Error(`未知动态选项: ${key}`)
+        const search = String(params.search ?? '').trim().toLowerCase()
+        const filtered = search
+          ? allOptions.filter(
+            item =>
+              item.label.toLowerCase().includes(search)
+              || String(item.value).toLowerCase().includes(search),
+          )
+          : allOptions
+        const cursorRaw = typeof params.cursor === 'string' ? params.cursor.trim() : ''
+        const offset = cursorRaw.startsWith('offset:') ? Number.parseInt(cursorRaw.slice('offset:'.length), 10) : 0
+        const start = Number.isInteger(offset) && offset >= 0 ? offset : 0
+        const limit = typeof params.limit === 'number' && params.limit > 0 ? params.limit : filtered.length
+        const page = filtered.slice(start, start + limit)
+        const nextOffset = start + page.length
+        const hasMore = nextOffset < filtered.length
+        return {
+          options: page.map(option => ({ ...option })),
+          nextCursor: hasMore ? `offset:${nextOffset}` : null,
+          hasMore,
         }
       }
-      case 'quickBar.capability.invoke':
+      case 'quickBar.services.execute': {
+        const args = asRecord(params.arguments)
         return {
-          appId: String(asRecord(params.app).id ?? ''),
-          capabilityId: String(params.capabilityId ?? ''),
-          response: {},
-          text: `浏览器直连已处理：${String(params.input ?? '')}`,
+          status: 'completed',
+          text: `浏览器直连已处理：${String(args.text ?? '')}`,
+          data: { actionId: String(params.actionId ?? '') },
         }
+      }
       default:
         throw new Error(`浏览器直连未实现后台方法: ${method}`)
     }
   }
 
-  private addButton(params: Record<string, unknown>): RegistryButton {
+  private addButton(params: Record<string, unknown>): ActionButton {
     const title = String(params.title ?? '').trim()
     const appId = String(params.appId ?? '').trim()
-    const capabilityId = String(params.capabilityId ?? '').trim()
+    const protocol = String(params.protocol ?? '').trim()
+    const version = String(params.version ?? '').trim()
+    const actionId = String(params.actionId ?? '').trim()
+    const selectionParam = String(params.selectionParam ?? '').trim()
     if (!title) throw new Error('按钮名称不能为空')
-    if (!appId || !capabilityId) throw new Error('注册按钮缺少应用或能力编号')
-    const mode: RegistryButton['mode'] = params.mode === 'lazySelect' ? 'lazySelect' : 'direct'
-    const button: RegistryButton = {
+    if (!appId || !protocol || !version || !actionId || !selectionParam) {
+      throw new Error('注册按钮缺少协议或动作定位信息')
+    }
+    const appName = String(params.appName ?? '').trim() || appId
+    const button: ActionButton = {
       id: `browser-button-${this.nextButtonId++}`,
-      app: asRecord(params.app),
       appId,
-      capabilityId,
+      appName,
+      protocol,
+      version,
+      actionId,
+      selectionParam,
       title,
       icon: String(params.icon ?? 'sparkles'),
-      mode,
-      config: mode === 'direct' ? asRecord(params.config) : {},
-      configFields: configFieldsFrom(params.configFields) ?? [],
+      fixedArguments: asRecord(params.fixedArguments),
+      promptParameters: Array.isArray(params.promptParameters)
+        ? structuredClone(params.promptParameters as ParameterDescriptor[])
+        : [],
       enabled: true,
       createdAt: FIXED_TIME,
     }
@@ -254,21 +332,30 @@ export class BrowserDirectState {
     return structuredClone(button)
   }
 
-  private updateButton(params: Record<string, unknown>): RegistryButton {
+  private updateButton(params: Record<string, unknown>): ActionButton {
     const id = String(params.id ?? '').trim()
     const current = this.buttons.find(button => button.id === id)
     if (!current) throw new Error(`按钮不存在: ${id}`)
-    if (params.title === undefined && params.icon === undefined && params.config === undefined && params.enabled === undefined) {
+    if (
+      params.title === undefined
+      && params.icon === undefined
+      && params.fixedArguments === undefined
+      && params.promptParameters === undefined
+      && params.enabled === undefined
+    ) {
       throw new Error('按钮更新内容不能为空')
     }
-    const next: RegistryButton = structuredClone(current)
+    const next: ActionButton = structuredClone(current)
     if (params.title !== undefined) {
       const title = String(params.title).trim()
       if (!title) throw new Error('按钮名称不能为空')
       next.title = title
     }
     if (params.icon !== undefined) next.icon = String(params.icon)
-    if (params.config !== undefined) next.config = asRecord(params.config)
+    if (params.fixedArguments !== undefined) next.fixedArguments = asRecord(params.fixedArguments)
+    if (params.promptParameters !== undefined && Array.isArray(params.promptParameters)) {
+      next.promptParameters = structuredClone(params.promptParameters as ParameterDescriptor[])
+    }
     if (params.enabled !== undefined) next.enabled = Boolean(params.enabled)
     this.buttons = this.buttons.map(button => (button.id === id ? next : button))
     return structuredClone(next)
@@ -336,28 +423,22 @@ function asResultPayload(value: unknown): ResultPopupPayload {
     title: String(payload.title ?? ''),
     status,
     text: optionalString(payload.text),
+    data: payload.data,
     errorText: optionalString(payload.errorText),
     selectedText: optionalString(payload.selectedText),
-    app: payload.app && typeof payload.app === 'object' && !Array.isArray(payload.app)
-      ? asRecord(payload.app)
-      : null,
     appId: optionalString(payload.appId),
-    capabilityId: optionalString(payload.capabilityId),
-    configFields: configFieldsFrom(payload.configFields),
+    appName: optionalString(payload.appName),
+    protocol: optionalString(payload.protocol),
+    version: optionalString(payload.version),
+    actionId: optionalString(payload.actionId),
+    selectionParam: optionalString(payload.selectionParam),
+    fixedArguments: payload.fixedArguments && typeof payload.fixedArguments === 'object' && !Array.isArray(payload.fixedArguments)
+      ? asRecord(payload.fixedArguments)
+      : null,
+    promptParameters: Array.isArray(payload.promptParameters)
+      ? structuredClone(payload.promptParameters as ParameterDescriptor[])
+      : null,
   }
-}
-
-function configFieldsFrom(value: unknown): HostCapabilityConfigField[] | null {
-  if (!Array.isArray(value)) return null
-  return value.map(item => {
-    const field = asRecord(item)
-    return {
-      id: String(field.id ?? ''),
-      label: String(field.label ?? ''),
-      optionSource: String(field.optionSource ?? ''),
-      required: field.required === true,
-    }
-  })
 }
 
 function optionalString(value: unknown): string | null {

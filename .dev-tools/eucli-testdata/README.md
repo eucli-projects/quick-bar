@@ -8,7 +8,7 @@
 
 | 层 | 内容 | 作用 |
 | --- | --- | --- |
-| 必备基底 | `<out>/data/_meta.json`、`_migrations.json`、空 `registry.json`，`<out>/config/` 下隔离显示时机、合法结果窗默认结构与隔离快捷键 | 全新铺底即可让 `quick-bar` 在隔离 `dataDir` 冷启动就绪 |
+| 必备基底 | `<out>/data/_meta.json`、`_migrations.json`、空 `action-buttons.json`，`<out>/config/` 下隔离显示时机、合法结果窗默认结构与隔离快捷键 | 全新铺底即可让 `quick-bar` 在隔离 `dataDir` 冷启动就绪 |
 | 主题原子 | `registry-buttons` / `preferences` / `bulk-random` / `corrupt-registry` / `corrupt-config` | 每个主题独立可直调，可自由叠层 |
 | 场景预设 | `minimal` / `showcase` / `stress` / `faults` | 常用组合的一站式数据包 |
 
@@ -48,10 +48,10 @@ node .dev-tools/eucli-testdata/cli.mjs generate --out "$env:TEMP\qb-faults" --pr
 
 | 主题 | 类型 | 内容 |
 | --- | --- | --- |
-| `registry-buttons` | 数据 | 6 个固化按钮：`direct` / `lazySelect` 双形态、启用/停用、不同 Lucide 图标、典型翻译/润色/解释/摘要/代码分析/改写场景与 `config`/`configFields` |
+| `registry-buttons` | 数据 | 6 个固化按钮：直接执行 / 固定+临时 / 临时填写三形态、启用/停用、不同 Lucide 图标，符合 `text-selection.actions@1.0.0` 契约 |
 | `preferences` | 数据 | 完整现役偏好：快捷键显示时机、含合法 `bounds` 的结果窗偏好、隔离快捷键 |
 | `bulk-random` | 数据 | 固定种子批量合成按钮；默认 20 个，`stress` 预设默认 60 个 |
-| `corrupt-registry` | 故障 | 非法 JSON 语法、缺少必填字段、非法 `mode` 枚举三种冻结样本，附 SHA256 清单 |
+| `corrupt-registry` | 故障 | 非法 JSON 语法、缺少必填字段、非法 `schemaVersion` 三种冻结样本，附 SHA256 清单 |
 | `corrupt-config` | 故障 | 损坏 `display-mode` / `result-window` / 无修饰键快捷键样本，附 SHA256 清单 |
 
 故障主题始终写入 `<out>/<主题>/<样本>/data|config/` 子目录，绝不与根目录基底数据混写；每个故障主题根部的 `sha256.json` 记录样本路径、大小与摘要。
@@ -80,7 +80,7 @@ node .dev-tools/eucli-testdata/cli.mjs generate --out "$env:TEMP\qb-faults" --pr
 ## 确定性与契约
 
 - 固定基础时间戳 `2026-01-01T00:00:00Z` 与 mulberry32 伪随机数生成器：同参数同种子产出字节级一致；
-- 生成数据严格遵循 `data_dir.rs`、`quick_bar_backend.rs`、`registry.rs`、`toolbar_display.rs`、`result_window_preferences.rs`、`shortcut.rs` 的现行持久化结构；
+- 生成数据严格遵循 `data_dir.rs`、`quick_bar_backend.rs`、`action_buttons.rs`、`toolbar_display.rs`、`result_window_preferences.rs`、`shortcut.rs` 的现行持久化结构；
 - 结果窗偏好 `bounds` 满足最小宽高与坐标范围约束；
 - 生成器标记 `.eucli-testdata-marker.json` 记录生成器名、格式/schema 版本、预设、主题、种子、计数、批次与内容摘要。
 
@@ -91,7 +91,7 @@ node .dev-tools/eucli-testdata/cli.mjs generate --out "$env:TEMP\qb-faults" --pr
   data/
     _meta.json                 # schemaVersion=1 / dataVersion=1
     _migrations.json           # 合法初始迁移账本
-    registry.json              # {"buttons":[...]}
+    action-buttons.json        # {"schemaVersion":1,"buttons":[...]}
   config/
     quick-bar-display-mode.json
     quick-bar-result-window.json

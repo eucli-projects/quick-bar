@@ -138,7 +138,7 @@ export function runGeneratorChecks({ tempRoot, repoRoot, log = () => {} }) {
     throw new VerificationError('faults 预设不得写出基底 data/config 目录')
   }
   for (const required of [
-    path.join(showcaseDir, 'data', 'registry.json'),
+    path.join(showcaseDir, 'data', 'action-buttons.json'),
     path.join(showcaseDir, 'config', 'quick-bar-result-window.json'),
     path.join(faultsDir, 'corrupt-registry', 'sha256.json'),
     path.join(faultsDir, 'corrupt-config', 'sha256.json'),
@@ -189,7 +189,7 @@ export function runGeneratorChecks({ tempRoot, repoRoot, log = () => {} }) {
   if (bulkAppend.json?.registryButtons !== 11 || bulkAppend.json?.batches !== 3) {
     throw new VerificationError(`批量追加未按批次增长：${JSON.stringify(bulkAppend.json)}`)
   }
-  const appendButtons = readJson(path.join(appendDir, 'data', 'registry.json')).buttons
+  const appendButtons = readJson(path.join(appendDir, 'data', 'action-buttons.json')).buttons
   if (new Set(appendButtons.map(button => button.id)).size !== appendButtons.length) {
     throw new VerificationError('追加后按钮 ID 不唯一')
   }

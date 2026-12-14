@@ -21,7 +21,7 @@ node .dev-tools/general-verification-tools/verify-desktop-silent/run.mjs
 1. 进程树来自租约目录、包含 `msedgewebview2.exe`，且 WebView2 的
    `--user-data-dir` 指向 `<dataDir>/webview2`；
 2. Win32 顶层可见应用窗口数为 `0`（只过滤已知非 UI 运行时内部窗口）；
-3. `POST /control` 错误 token 返回 `401`，`describeCapabilities` 与
+3. `POST /control` 错误 token 返回 `401`，已退役的 `describeCapabilities` 返回 `400`，
    `describeHostShortcuts` 返回合法协议响应（含 `open-settings`、`show-health`）；
 4. WebView2 CDP 挂载真实 Tauri 主界面（`__TAURI_INTERNALS__`），
    `data_dir_status` 与 `quickBar.health` 返回隔离 `dataDir`，

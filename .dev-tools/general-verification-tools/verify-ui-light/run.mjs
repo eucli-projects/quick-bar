@@ -255,36 +255,37 @@ async function runInsideLease(startedAt) {
     await clickByAriaLabel(connection, '能力浏览')
     await waitForExpression(
       connection,
-      `(document.body.innerText || '').includes('应用能力')
+      `!!document.querySelector('section[aria-label="服务发现与动作注册"]')
+        && (document.body.innerText || '').includes('划词动作服务')
         && (document.body.innerText || '').includes('演示应用')`,
-      { timeoutMs: 20_000, description: '能力浏览页' },
+      { timeoutMs: 20_000, description: '服务发现与动作注册页' },
     )
-    await clickByTextContains(connection, '.quickbar-app-card-main', '演示应用')
+    await clickByTextContains(connection, '.quickbar-app-card .quickbar-capability-card-actions button', '连接 v1.0.0')
     await waitForExpression(
       connection,
       `!!document.querySelector('[role="dialog"]')
         && (document.body.innerText || '').includes('文本翻译')
         && (document.body.innerText || '').includes('文本总结')`,
-      { timeoutMs: 20_000, description: '能力注册弹窗' },
+      { timeoutMs: 20_000, description: '动作注册弹窗' },
     )
     await clickByTextContains(connection, '.quickbar-capability-modal-list button', '文本总结')
     await waitForExpression(
       connection,
       `(document.body.innerText || '').includes('把选中文本压缩成一句话。')`,
-      { timeoutMs: 20_000, description: '选择文本总结能力' },
+      { timeoutMs: 20_000, description: '选择文本总结动作' },
     )
-    await clickByTextContains(connection, '.quickbar-capability-card-actions button', '注册为悬浮栏按钮')
+    await clickByTextContains(connection, '.quickbar-capability-modal .quickbar-capability-card-actions button', '注册为悬浮栏按钮')
     await waitForExpression(
       connection,
-      `(document.body.innerText || '').includes('已注册：文本总结')`,
+      `(document.body.innerText || '').includes('已注册按钮：文本总结')`,
       { timeoutMs: 20_000, description: '注册按钮成功' },
     )
-    await clickByAriaLabel(connection, '关闭能力选择')
+    await clickByAriaLabel(connection, '关闭动作选择')
     await waitForExpression(connection, `!document.querySelector('[role="dialog"]')`, {
       timeoutMs: 20_000,
-      description: '关闭能力注册弹窗',
+      description: '关闭动作注册弹窗',
     })
-    pass('capability browser', 'capability list, selection and registration ready')
+    pass('service browser', 'service discovery, action selection and registration ready')
     report.steps.push({ step: 'capability-browser', status: 'pass' })
 
     await clickByAriaLabel(connection, '已注册管理')
@@ -293,7 +294,7 @@ async function runInsideLease(startedAt) {
       description: '按钮管理页展示三个按钮',
     })
     const managerText = await bodyText(connection)
-    for (const expected of ['翻译选中文本', '总结选中文本', '文本总结', '直接', '临时选择']) {
+    for (const expected of ['翻译选中文本', '临时选语言翻译', '文本总结', '直接执行', '临时填写']) {
       if (!managerText.includes(expected)) {
         throw new VerificationError(`按钮管理页缺少预期内容：${expected}`)
       }
@@ -340,7 +341,7 @@ async function runInsideLease(startedAt) {
       { timeoutMs: 20_000, description: '按钮改名生效' },
     )
 
-    await clickCardButton(connection, '总结选中文本', '删除')
+    await clickCardButton(connection, '临时选语言翻译', '删除')
     await waitForExpression(connection, `!!document.querySelector('[aria-label="确认删除按钮"]')`, {
       timeoutMs: 20_000,
       description: '删除确认出现',

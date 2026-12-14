@@ -61,7 +61,7 @@ test('readLeaseContext：解析租约变量并校验模式', () => {
   const faults = readLeaseContext(fullEnv({
     QUICK_BAR_VERIFY_MODE: 'faults',
     QUICK_BAR_VERIFY_FAULTS_DIR: 'C:/faults',
-    QUICK_BAR_VERIFY_REGISTRY_SAMPLE: 'C:/faults/corrupt-registry/invalid-json/data/registry.json',
+    QUICK_BAR_VERIFY_REGISTRY_SAMPLE: 'C:/faults/corrupt-registry/invalid-json/data/action-buttons.json',
   }))
   assert.equal(faults.mode, 'faults')
   assert.equal(faults.faultsDir, path.resolve('C:/faults'))
@@ -75,29 +75,34 @@ test('readLeaseContext：解析租约变量并校验模式', () => {
 
 test('期望转换与 registry.list / DOM 断言', () => {
   const doc = {
+    schemaVersion: 1,
     buttons: [
       {
         id: 'btn-a',
-        app: { id: 'app-a', name: '演示应用' },
         appId: 'app-a',
-        capabilityId: 'translate',
+        appName: '演示应用',
+        protocol: 'text-selection.actions',
+        version: '1.0.0',
+        actionId: 'translate',
+        selectionParam: 'text',
         title: '翻译',
         icon: 'languages',
-        mode: 'direct',
-        config: {},
-        configFields: [],
+        fixedArguments: {},
+        promptParameters: [],
         enabled: true,
       },
       {
         id: 'btn-b',
-        app: { id: 'app-b', name: '演示应用 B' },
         appId: 'app-b',
-        capabilityId: 'summarize',
+        appName: '演示应用 B',
+        protocol: 'text-selection.actions',
+        version: '1.0.0',
+        actionId: 'summarize',
+        selectionParam: 'text',
         title: '总结',
         icon: 'file-text',
-        mode: 'lazySelect',
-        config: {},
-        configFields: [{ id: 'length' }],
+        fixedArguments: {},
+        promptParameters: [{ name: 'length' }],
         enabled: false,
       },
     ],
@@ -105,7 +110,7 @@ test('期望转换与 registry.list / DOM 断言', () => {
   const expected = expectedButtonsFromRegistryDoc(doc)
   assert.equal(expected.length, 2)
   assert.equal(expected[1].statusText, '已停用')
-  assert.equal(expected[1].modeText, '临时选择')
+  assert.equal(expected[1].modeText, '临时填写')
 
   const actual = doc.buttons.map(button => ({ ...button }))
   assert.doesNotThrow(() => assertRegistryListMatches(expected, actual))
@@ -118,8 +123,8 @@ test('期望转换与 registry.list / DOM 断言', () => {
   assert.throws(() => assertRegistryListMatches(expected, wrongTitle), /title 不一致/)
 
   const cards = [
-    { title: '翻译', status: '正在显示', mode: '直接', source: '来源：演示应用 / translate直接' },
-    { title: '总结', status: '已停用', mode: '临时选择', source: '来源：演示应用 B / summarize临时选择' },
+    { title: '翻译', status: '正在显示', mode: '直接执行', source: '来源：演示应用 (text-selection.actions@1.0.0) / translate直接执行' },
+    { title: '总结', status: '已停用', mode: '临时填写', source: '来源：演示应用 B (text-selection.actions@1.0.0) / summarize临时填写' },
   ]
   assert.doesNotThrow(() => assertButtonCardsMatch(expected, cards))
   const wrongCards = cards.map(card => ({ ...card }))
@@ -164,7 +169,7 @@ test('偏好断言：健康匹配与损坏降级/错误分类', () => {
     /未如实上报错误/,
   )
 
-  assert.doesNotThrow(() => assertRegistryParseError({ ok: false, error: '解析按钮数据失败: EOF' }))
+  assert.doesNotThrow(() => assertRegistryParseError({ ok: false, error: '解析动作按钮数据失败: EOF' }))
   assert.throws(() => assertRegistryParseError({ ok: true }), /不得成功/)
   assert.throws(() => assertRegistryParseError({ ok: false, error: 'other' }), /不可读/)
 })
@@ -192,12 +197,12 @@ test('assembleFaultSeed：健康基底 + 损坏偏好 + 独立 registry 样本',
   const targetDir = path.join(root, 'faults-live')
   const result = assembleFaultSeed({ faultsDir, minimalDir, targetDir })
   assert.equal(result.seedDir, targetDir)
-  assert.ok(fs.existsSync(path.join(targetDir, 'data', 'registry.json')))
+  assert.ok(fs.existsSync(path.join(targetDir, 'data', 'action-buttons.json')))
   assert.ok(fs.existsSync(path.join(targetDir, 'data', '_meta.json')))
   assert.throws(() => JSON.parse(fs.readFileSync(path.join(targetDir, 'config', 'quick-bar-display-mode.json'), 'utf8')))
   assert.throws(() => JSON.parse(fs.readFileSync(path.join(targetDir, 'config', 'quick-bar-result-window.json'), 'utf8')))
   assert.ok(fs.existsSync(result.registrySample))
-  const registry = JSON.parse(fs.readFileSync(path.join(targetDir, 'data', 'registry.json'), 'utf8'))
+  const registry = JSON.parse(fs.readFileSync(path.join(targetDir, 'data', 'action-buttons.json'), 'utf8'))
   assert.deepEqual(registry.buttons, [])
 
   assert.throws(

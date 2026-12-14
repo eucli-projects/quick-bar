@@ -162,7 +162,7 @@ async function verifyInsideLease(startedAt) {
     pass('isolated config prepared', `configDir=${expectedConfigDir}`)
 
     const wrongToken = await postControl(launchInfo.control.url, 'wrong-token', {
-      action: 'describeCapabilities',
+      action: 'describeHostShortcuts',
     })
     if (wrongToken.status !== 401 || wrongToken.json?.ok !== false) {
       throw new VerificationError(`错误 token 未被拒绝：${JSON.stringify(wrongToken)}`)
@@ -170,18 +170,11 @@ async function verifyInsideLease(startedAt) {
     pass('control auth rejected', 'wrong token -> 401')
     report.steps.push({ step: 'control-auth', status: 'pass' })
 
-    const capabilities = await postControl(launchInfo.control.url, launchInfo.control.token, {
+    const retiredCapabilities = await postControl(launchInfo.control.url, launchInfo.control.token, {
       action: 'describeCapabilities',
     })
-    if (
-      capabilities.status !== 200
-      || capabilities.json?.ok !== true
-      || capabilities.json?.appId !== 'quick-bar'
-      || capabilities.json?.serverId !== 'fw-control'
-      || capabilities.json?.protocolVersion !== 1
-      || !Array.isArray(capabilities.json?.capabilities)
-    ) {
-      throw new VerificationError(`describeCapabilities 响应不符合协议：${JSON.stringify(capabilities)}`)
+    if (retiredCapabilities.status !== 400 || retiredCapabilities.json?.ok !== false) {
+      throw new VerificationError(`旧 describeCapabilities 必须已退役并拒绝：${JSON.stringify(retiredCapabilities)}`)
     }
     const shortcuts = await postControl(launchInfo.control.url, launchInfo.control.token, {
       action: 'describeHostShortcuts',
@@ -197,7 +190,7 @@ async function verifyInsideLease(startedAt) {
     ) {
       throw new VerificationError(`describeHostShortcuts 响应不符合协议：${JSON.stringify(shortcuts)}`)
     }
-    pass('control protocol', 'describeCapabilities + describeHostShortcuts ready')
+    pass('control protocol', 'describeCapabilities retired (400) + describeHostShortcuts ready')
     report.steps.push({ step: 'control-protocol', status: 'pass' })
 
     const processes = listProcesses()

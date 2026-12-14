@@ -135,7 +135,7 @@ test('generate --json 输出结构化摘要并落盘基底文件', t => {
   for (const relativePath of [
     'data/_meta.json',
     'data/_migrations.json',
-    'data/registry.json',
+    'data/action-buttons.json',
     'config/quick-bar-display-mode.json',
     'config/quick-bar-result-window.json',
     'config/quick-bar-shortcut.json',

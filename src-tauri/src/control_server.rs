@@ -233,21 +233,6 @@ fn handle_control_connection(
         .unwrap_or("show");
     let command = value.get("command").and_then(|v| v.as_str());
 
-    if action == "describeCapabilities" {
-        write_control_response(
-            &mut stream,
-            200,
-            serde_json::json!({
-                "ok": true,
-                "appId": app_id,
-                "serverId": server_id,
-                "protocolVersion": 1,
-                "capabilities": []
-            }),
-        );
-        return;
-    }
-
     if action == "describeHostShortcuts" {
         write_control_response(
             &mut stream,
@@ -386,4 +371,15 @@ fn write_stdout_json_line(value: serde_json::Value) {
     let mut out = std::io::stdout();
     let _ = writeln!(out, "{}", value);
     let _ = out.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn available_commands_retains_host_shortcuts_only() {
+        let ids: Vec<&str> = available_commands().into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, vec!["open-settings", "show-health"]);
+    }
 }
