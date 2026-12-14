@@ -25,7 +25,7 @@ const ISOLATED_SHORTCUT_PARTS = ['control', 'alt', 'shift', 'f12']
 
 const REGISTRY_LIST_SETTLED_EXPRESSION = `window.__TAURI_INTERNALS__.invoke(
   'quick_bar_backend_request',
-  { method: 'quickBar.registry.list', params: {} },
+  { method: 'quickBar.buttons.list', params: {} },
 ).then(() => ({ ok: true })).catch(error => ({
   ok: false,
   error: String(error && error.message ? error.message : error),
@@ -87,7 +87,7 @@ export async function verifyFaults({ connection, context, checks, pass }) {
   checks.push({ name: '设置页如实展示偏好解析错误', ok: true })
   pass('settings error surface', 'display-mode + result-window errors visible')
 
-  const targetRegistry = path.join(context.dataDir, 'data', 'registry.json')
+  const targetRegistry = path.join(context.dataDir, 'data', 'action-buttons.json')
   const sampleBytes = fs.readFileSync(context.registrySample)
   const sampleSha = sha256Hex(sampleBytes)
   fs.copyFileSync(context.registrySample, targetRegistry)

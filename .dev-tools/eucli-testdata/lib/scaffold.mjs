@@ -34,9 +34,9 @@ export function createMigrations() {
   }
 }
 
-/** 与 registry.rs 的 RegistryDoc 对齐：合法空按钮集合。 */
+/** 与 action_buttons.rs 的 ActionButtonsDoc 对齐：合法空按钮集合。 */
 export function createRegistryDoc() {
-  return { buttons: [] }
+  return { schemaVersion: SCHEMA_VERSION, buttons: [] }
 }
 
 /** 与 toolbar_display.rs 对齐：隔离实例固定使用快捷键显示。 */

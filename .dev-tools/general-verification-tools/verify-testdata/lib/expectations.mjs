@@ -3,7 +3,7 @@
 // 纯 Node ESM，零第三方依赖。
 import { VerificationError } from '../../lib/runtime.mjs'
 
-/** 把生成的 registry.json 文档转换为按钮期望清单。 */
+/** 把生成的 action-buttons.json 文档转换为按钮期望清单。 */
 export function expectedButtonsFromRegistryDoc(doc) {
   if (!doc || !Array.isArray(doc.buttons) || doc.buttons.length === 0) {
     throw new VerificationError('showcase 按钮数据为空或结构不合法')
@@ -14,53 +14,73 @@ export function expectedButtonsFromRegistryDoc(doc) {
     if (!id || !title) {
       throw new VerificationError(`showcase 按钮缺少 id 或 title：${JSON.stringify(button)}`)
     }
-    const mode = button.mode === 'lazySelect' ? 'lazySelect' : 'direct'
     const enabled = button.enabled !== false
-    const appName = typeof button.app?.name === 'string' && button.app.name.trim()
-      ? button.app.name.trim()
-      : String(button.appId ?? '')
+    const appId = String(button.appId ?? '')
+    const appName = typeof button.appName === 'string' && button.appName.trim()
+      ? button.appName.trim()
+      : appId
+    const protocol = String(button.protocol ?? '')
+    const version = String(button.version ?? '')
+    const actionId = String(button.actionId ?? '')
+    const selectionParam = String(button.selectionParam ?? '')
+    const promptCount = Array.isArray(button.promptParameters) ? button.promptParameters.length : 0
+    const hasFixed = Boolean(
+      button.fixedArguments
+      && typeof button.fixedArguments === 'object'
+      && !Array.isArray(button.fixedArguments)
+      && Object.keys(button.fixedArguments).length > 0,
+    )
+    const modeText = promptCount === 0 ? '直接执行' : (hasFixed ? '固定 + 临时' : '临时填写')
     return {
       id,
       title,
       enabled,
-      mode,
       icon: String(button.icon ?? ''),
-      appId: String(button.appId ?? ''),
-      capabilityId: String(button.capabilityId ?? ''),
+      appId,
       appName,
+      protocol,
+      version,
+      actionId,
+      selectionParam,
+      promptCount,
       statusText: enabled ? '正在显示' : '已停用',
-      modeText: mode === 'lazySelect' ? '临时选择' : '直接',
-      sourceText: `来源：${appName} / ${String(button.capabilityId ?? '')}`,
+      modeText,
+      sourceText: `来源：${appName} (${protocol}@${version}) / ${actionId}`,
     }
   })
 }
 
-/** 后台 registry.list 响应必须与生成数据逐字段一致。 */
+/** 后台 quickBar.buttons.list 响应必须与生成数据逐字段一致。 */
 export function assertRegistryListMatches(expected, actual) {
   if (!Array.isArray(actual)) {
-    throw new VerificationError(`registry.list 未返回数组：${JSON.stringify(actual)}`)
+    throw new VerificationError(`quickBar.buttons.list 未返回数组：${JSON.stringify(actual)}`)
   }
   if (actual.length !== expected.length) {
     throw new VerificationError(
-      `registry.list 按钮数量不符：期望 ${expected.length}，实际 ${actual.length}`,
+      `quickBar.buttons.list 按钮数量不符：期望 ${expected.length}，实际 ${actual.length}`,
     )
   }
   const byId = new Map(actual.map(button => [String(button?.id ?? ''), button]))
   for (const want of expected) {
     const got = byId.get(want.id)
-    if (!got) throw new VerificationError(`registry.list 缺少按钮：${want.id}`)
+    if (!got) throw new VerificationError(`quickBar.buttons.list 缺少按钮：${want.id}`)
+    const actualPromptCount = Array.isArray(got.promptParameters) ? got.promptParameters.length : 0
     const pairs = [
       ['title', want.title, got.title],
-      ['mode', want.mode, got.mode],
       ['icon', want.icon, got.icon],
       ['appId', want.appId, got.appId],
-      ['capabilityId', want.capabilityId, got.capabilityId],
+      ['appName', want.appName, got.appName],
+      ['protocol', want.protocol, got.protocol],
+      ['version', want.version, got.version],
+      ['actionId', want.actionId, got.actionId],
+      ['selectionParam', want.selectionParam, got.selectionParam],
+      ['promptCount', want.promptCount, actualPromptCount],
       ['enabled', want.enabled, got.enabled !== false],
     ]
     for (const [field, expectedValue, actualValue] of pairs) {
       if (expectedValue !== actualValue) {
         throw new VerificationError(
-          `registry.list 按钮 ${want.id} 的 ${field} 不一致：期望 ${JSON.stringify(expectedValue)}，实际 ${JSON.stringify(actualValue)}`,
+          `quickBar.buttons.list 按钮 ${want.id} 的 ${field} 不一致：期望 ${JSON.stringify(expectedValue)}，实际 ${JSON.stringify(actualValue)}`,
         )
       }
     }
@@ -176,17 +196,17 @@ export function assertDegradedPreference(status, { field, expected, errorFragmen
   }
 }
 
-/** 损坏 registry.json 时 registry.list 必须返回可读解析错误，绝不静默成功。 */
-export function assertRegistryParseError(outcome, { fragment = '解析按钮数据失败' } = {}) {
+/** 损坏 action-buttons.json 时 quickBar.buttons.list 必须返回可读解析错误，绝不静默成功。 */
+export function assertRegistryParseError(outcome, { fragment = '解析动作按钮数据失败' } = {}) {
   if (!outcome || typeof outcome !== 'object') {
-    throw new VerificationError(`registry.list 结果不合法：${JSON.stringify(outcome)}`)
+    throw new VerificationError(`quickBar.buttons.list 结果不合法：${JSON.stringify(outcome)}`)
   }
   if (outcome.ok !== false) {
-    throw new VerificationError('损坏 registry.json 时 registry.list 不得成功或静默吞错')
+    throw new VerificationError('损坏 action-buttons.json 时 quickBar.buttons.list 不得成功或静默吞错')
   }
   if (typeof outcome.error !== 'string' || !outcome.error.includes(fragment)) {
     throw new VerificationError(
-      `registry.list 解析错误不可读：期望包含 ${fragment}，实际 ${JSON.stringify(outcome.error)}`,
+      `quickBar.buttons.list 解析错误不可读：期望包含 ${fragment}，实际 ${JSON.stringify(outcome.error)}`,
     )
   }
 }

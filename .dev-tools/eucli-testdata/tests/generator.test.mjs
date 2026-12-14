@@ -62,7 +62,7 @@ test('minimal：必备基底符合 quick-bar 持久化契约', t => {
     dataVersion: 1,
     applied: [],
   })
-  assert.deepEqual(readJson(path.join(outDir, 'data', 'registry.json')), { buttons: [] })
+  assert.deepEqual(readJson(path.join(outDir, 'data', 'action-buttons.json')), { schemaVersion: 1, buttons: [] })
   assert.deepEqual(readJson(path.join(outDir, 'config', 'quick-bar-display-mode.json')), { mode: 'shortcut' })
   assert.deepEqual(readJson(path.join(outDir, 'config', 'quick-bar-result-window.json')), {
     displayMode: 'near-selection',
@@ -87,26 +87,26 @@ test('showcase：6 个固化按钮覆盖双形态、启停状态与配置', t =>
   const result = generate({ outDir, plan: resolvePlan({ preset: 'showcase' }) })
   assert.equal(result.registryButtons, 6)
 
-  const buttons = readJson(path.join(outDir, 'data', 'registry.json')).buttons
+  const buttons = readJson(path.join(outDir, 'data', 'action-buttons.json')).buttons
   assert.equal(buttons.length, 6)
   assert.deepEqual(buttons.map(button => button.id), FIXED_BUTTONS.map(button => button.id))
   assert.equal(new Set(buttons.map(button => button.id)).size, 6)
-  assert.ok(buttons.some(button => button.mode === 'direct'))
-  assert.ok(buttons.some(button => button.mode === 'lazySelect'))
+  assert.ok(buttons.some(button => button.promptParameters.length === 0))
+  assert.ok(buttons.some(button => button.promptParameters.length > 0 && Object.keys(button.fixedArguments).length > 0))
+  assert.ok(buttons.some(button => button.promptParameters.length > 0 && Object.keys(button.fixedArguments).length === 0))
   assert.ok(buttons.some(button => button.enabled === true))
   assert.ok(buttons.some(button => button.enabled === false))
   assert.equal(new Set(buttons.map(button => button.icon)).size, 6)
   for (const button of buttons) {
     assert.ok(button.title.length > 0)
-    assert.ok(button.app && typeof button.app.name === 'string')
+    assert.equal(button.protocol, 'text-selection.actions')
+    assert.equal(button.version, '1.0.0')
+    assert.ok(button.actionId.length > 0)
+    assert.ok(button.selectionParam.length > 0)
+    assert.ok(button.appName.length > 0)
     assert.ok(button.createdAt.length > 0)
-    if (button.mode === 'direct') {
-      assert.ok(button.config && typeof button.config === 'object')
-      assert.deepEqual(button.configFields, [])
-    } else {
-      assert.deepEqual(button.config, {})
-      assert.ok(Array.isArray(button.configFields) && button.configFields.length > 0)
-    }
+    assert.ok(button.fixedArguments && typeof button.fixedArguments === 'object')
+    assert.ok(Array.isArray(button.promptParameters))
   }
 
   const preferences = readJson(path.join(outDir, 'config', 'quick-bar-result-window.json'))
@@ -126,7 +126,7 @@ test('stress：默认 60 个批量按钮且同种子字节级确定', t => {
   generate({ outDir: second, plan })
   assert.equal(digestTree(first).digest, digestTree(second).digest)
 
-  const buttons = readJson(path.join(first, 'data', 'registry.json')).buttons
+  const buttons = readJson(path.join(first, 'data', 'action-buttons.json')).buttons
   assert.equal(buttons.length, 60)
   assert.equal(new Set(buttons.map(button => button.id)).size, 60)
   assert.equal(new Set(buttons.map(button => button.title)).size, 60)
@@ -160,7 +160,7 @@ test('append：固定主题防重、批量主题按批次增长且 ID 唯一', t
   const root = makeTempDir(t)
   const outDir = path.join(root, 'append')
   generate({ outDir, plan: resolvePlan({ preset: 'showcase' }) })
-  const fixedButtons = readJson(path.join(outDir, 'data', 'registry.json')).buttons
+  const fixedButtons = readJson(path.join(outDir, 'data', 'action-buttons.json')).buttons
   assert.equal(fixedButtons.length, 6)
 
   const afterFixedAppend = generate({ outDir, plan: resolvePlan({ preset: 'showcase' }), append: true })
@@ -173,7 +173,7 @@ test('append：固定主题防重、批量主题按批次增长且 ID 唯一', t
     append: true,
   })
   assert.equal(afterBulk.batches, 3)
-  const buttons = readJson(path.join(outDir, 'data', 'registry.json')).buttons
+  const buttons = readJson(path.join(outDir, 'data', 'action-buttons.json')).buttons
   assert.equal(buttons.length, 11)
   assert.equal(new Set(buttons.map(button => button.id)).size, 11)
   assert.equal(new Set(buttons.map(button => button.title)).size, 11)
@@ -214,7 +214,7 @@ test('reset 与陌生目录防护', t => {
   fs.writeFileSync(stray, 'stray\n')
   generate({ outDir, plan: resolvePlan({ preset: 'minimal' }), reset: true })
   assert.equal(fs.existsSync(stray), false)
-  assert.equal(readJson(path.join(outDir, 'data', 'registry.json')).buttons.length, 0)
+  assert.equal(readJson(path.join(outDir, 'data', 'action-buttons.json')).buttons.length, 0)
   assert.equal(readJson(path.join(outDir, '.eucli-testdata-marker.json')).batches, 1)
 
   const foreign = path.join(root, 'foreign')
@@ -236,12 +236,12 @@ test('faults：故障样本分置且 SHA256 清单与内容一致', t => {
 
   const registryDir = path.join(outDir, 'corrupt-registry')
   const configDir = path.join(outDir, 'corrupt-config')
-  assert.ok(fs.existsSync(path.join(registryDir, 'invalid-json', 'data', 'registry.json')))
-  assert.throws(() => JSON.parse(fs.readFileSync(path.join(registryDir, 'invalid-json', 'data', 'registry.json'), 'utf8')))
-  const missingFields = readJson(path.join(registryDir, 'missing-required-fields', 'data', 'registry.json'))
+  assert.ok(fs.existsSync(path.join(registryDir, 'invalid-json', 'data', 'action-buttons.json')))
+  assert.throws(() => JSON.parse(fs.readFileSync(path.join(registryDir, 'invalid-json', 'data', 'action-buttons.json'), 'utf8')))
+  const missingFields = readJson(path.join(registryDir, 'missing-required-fields', 'data', 'action-buttons.json'))
   assert.equal(missingFields.buttons[0].appId, undefined)
-  const invalidMode = readJson(path.join(registryDir, 'invalid-mode-enum', 'data', 'registry.json'))
-  assert.equal(invalidMode.buttons[0].mode, 'unsupported-mode')
+  const badSchema = readJson(path.join(registryDir, 'unsupported-schema-version', 'data', 'action-buttons.json'))
+  assert.equal(badSchema.schemaVersion, 99)
 
   for (const topicDir of [registryDir, configDir]) {
     const manifest = readJson(path.join(topicDir, 'sha256.json'))

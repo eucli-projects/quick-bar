@@ -42,7 +42,7 @@ function readJson(filePath) {
 
 /** 读取 showcase 种子目录中的按钮与偏好期望。 */
 export function readShowcaseExpectations(seedDir) {
-  const registry = readJson(path.join(seedDir, 'data', 'registry.json'))
+  const registry = readJson(path.join(seedDir, 'data', 'action-buttons.json'))
   const resultWindow = readJson(path.join(seedDir, 'config', 'quick-bar-result-window.json'))
   const displayMode = readJson(path.join(seedDir, 'config', 'quick-bar-display-mode.json'))
   const shortcut = readJson(path.join(seedDir, 'config', 'quick-bar-shortcut.json'))
@@ -59,12 +59,12 @@ export async function verifyShowcase({ connection, context, checks, pass }) {
   const expected = readShowcaseExpectations(context.seedDir)
 
   const registryList = await invokeInPage(connection, 'quick_bar_backend_request', {
-    method: 'quickBar.registry.list',
+    method: 'quickBar.buttons.list',
     params: {},
   })
   assertRegistryListMatches(expected.buttons, registryList)
-  checks.push({ name: '后台 registry.list 返回全部固化按钮', ok: true, detail: `count=${expected.buttons.length}` })
-  pass('backend registry.list', `buttons=${expected.buttons.length} ${expected.buttons.map(button => button.title).join(' / ')}`)
+  checks.push({ name: '后台 quickBar.buttons.list 返回全部固化按钮', ok: true, detail: `count=${expected.buttons.length}` })
+  pass('backend buttons.list', `buttons=${expected.buttons.length} ${expected.buttons.map(button => button.title).join(' / ')}`)
 
   await clickByAriaLabel(connection, '已注册管理')
   try {

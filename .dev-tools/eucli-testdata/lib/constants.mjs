@@ -35,10 +35,15 @@ export const MAX_COUNT = 1000
 export const DATA_DIR = 'data'
 export const CONFIG_DIR = 'config'
 
-/** 数据目录内的持久化文件名（与 data_dir.rs / quick_bar_backend.rs / registry.rs 对齐）。 */
+/** 数据目录内的持久化文件名（与 data_dir.rs / quick_bar_backend.rs / action_buttons.rs 对齐）。 */
 export const META_FILE = '_meta.json'
 export const MIGRATIONS_FILE = '_migrations.json'
-export const REGISTRY_FILE = 'registry.json'
+export const ACTION_BUTTONS_FILE = 'action-buttons.json'
+export const REGISTRY_FILE = ACTION_BUTTONS_FILE
+
+/** 新版划词动作协议常量（与 docs/text-selection-actions-protocol.md 对齐）。 */
+export const TEXT_SELECTION_PROTOCOL = 'text-selection.actions'
+export const TEXT_SELECTION_VERSION = '1.0.0'
 
 /** 配置目录内的持久化文件名（与 toolbar_display.rs / result_window_preferences.rs / shortcut.rs 对齐）。 */
 export const DISPLAY_MODE_FILE = 'quick-bar-display-mode.json'

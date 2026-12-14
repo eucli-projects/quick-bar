@@ -114,7 +114,7 @@ function assertFrozenSamples({ showcaseDir, faultsDir, showcaseDigest, faultsDig
   if (digestTree(faultsDir).digest !== faultsDigest) {
     throw new VerificationError('faults 冻结样本在验证期间被改写（SHA256 基线不一致）')
   }
-  const registryDoc = JSON.parse(fs.readFileSync(path.join(showcaseDir, 'data', 'registry.json'), 'utf8'))
+  const registryDoc = JSON.parse(fs.readFileSync(path.join(showcaseDir, 'data', 'action-buttons.json'), 'utf8'))
   if (!Array.isArray(registryDoc.buttons) || registryDoc.buttons.length !== 6) {
     throw new VerificationError('健康 showcase 的固化按钮集合不完整')
   }
