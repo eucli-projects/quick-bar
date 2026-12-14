@@ -1,8 +1,9 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { runAsyncProperty } from '../contracts/propertyTestSupport'
+import { TEXT_SELECTION_PROTOCOL } from '../serviceCatalog'
 import type {
-  RegistryButton,
+  ActionButton,
   ResultWindowPreferencesStatus,
   ShortcutStatus,
   ToolbarDisplayModeStatus,
@@ -15,42 +16,33 @@ const VALID_CLOSE_MODES = ['manual', 'hide-on-blur'] as const
 
 const jsonObjectArbitrary = fc.dictionary(fc.string(), fc.jsonValue(), { maxKeys: 3 })
 
-const configFieldArbitrary = fc.record({
-  id: fc.string({ minLength: 1 }),
-  label: fc.string(),
-  optionSource: fc.string(),
-  required: fc.boolean(),
-})
-
 const addArbitrary = fc.record({
   title: fc.string(),
   appId: fc.string(),
-  capabilityId: fc.string({ minLength: 1 }),
+  actionId: fc.string({ minLength: 1 }),
   icon: fc.option(fc.string(), { nil: undefined }),
-  mode: fc.constantFrom('direct', 'lazySelect', 'unexpected'),
-  config: fc.option(jsonObjectArbitrary, { nil: undefined }),
-  configFields: fc.option(fc.array(configFieldArbitrary, { maxLength: 4 }), { nil: undefined }),
+  fixedArguments: fc.option(jsonObjectArbitrary, { nil: undefined }),
 })
 
 const updateArbitrary = fc.record({
   title: fc.option(fc.string(), { nil: undefined }),
   icon: fc.option(fc.string(), { nil: undefined }),
-  config: fc.option(jsonObjectArbitrary, { nil: undefined }),
+  fixedArguments: fc.option(jsonObjectArbitrary, { nil: undefined }),
   enabled: fc.option(fc.boolean(), { nil: undefined }),
 })
 
-async function listButtons(state: BrowserDirectState): Promise<RegistryButton[]> {
-  return state.invoke<RegistryButton[]>('quick_bar_backend_request', {
-    method: 'quickBar.registry.list',
+async function listButtons(state: BrowserDirectState): Promise<ActionButton[]> {
+  return state.invoke<ActionButton[]>('quick_bar_backend_request', {
+    method: 'quickBar.buttons.list',
   })
 }
 
 async function addButton(
   state: BrowserDirectState,
   params: Record<string, unknown>,
-): Promise<RegistryButton> {
-  return state.invoke<RegistryButton>('quick_bar_backend_request', {
-    method: 'quickBar.registry.add',
+): Promise<ActionButton> {
+  return state.invoke<ActionButton>('quick_bar_backend_request', {
+    method: 'quickBar.buttons.add',
     params,
   })
 }
@@ -58,9 +50,9 @@ async function addButton(
 async function updateButton(
   state: BrowserDirectState,
   params: Record<string, unknown>,
-): Promise<RegistryButton> {
-  return state.invoke<RegistryButton>('quick_bar_backend_request', {
-    method: 'quickBar.registry.update',
+): Promise<ActionButton> {
+  return state.invoke<ActionButton>('quick_bar_backend_request', {
+    method: 'quickBar.buttons.update',
     params,
   })
 }
@@ -70,25 +62,27 @@ async function removeButton(
   id: string,
 ): Promise<{ ok: boolean }> {
   return state.invoke<{ ok: boolean }>('quick_bar_backend_request', {
-    method: 'quickBar.registry.remove',
+    method: 'quickBar.buttons.remove',
     params: { id },
   })
 }
 
 function addParams(title: string): Record<string, unknown> {
   return {
-    app: { id: 'demo-app', name: '演示应用' },
     appId: 'demo-app',
-    capabilityId: 'translate',
+    appName: '演示应用',
+    protocol: TEXT_SELECTION_PROTOCOL,
+    version: '1.0.0',
+    actionId: 'translate',
+    selectionParam: 'text',
     title,
     icon: 'languages',
-    mode: 'direct',
-    config: { target: 'zh-CN' },
-    configFields: [],
+    fixedArguments: { targetLang: 'zh-CN' },
+    promptParameters: [],
   }
 }
 
-describe('浏览器直连注册表状态机属性不变量', () => {
+describe('浏览器直连新版动作按钮状态机属性不变量', () => {
   it('任意新增序列保持 ID 唯一、字段归一化、拒绝不污染状态', async () => {
     await runAsyncProperty(
       fc.asyncProperty(fc.array(addArbitrary, { maxLength: 8 }), async inputs => {
@@ -97,17 +91,19 @@ describe('浏览器直连注册表状态机属性不变量', () => {
         const expectedIds = initial.map(button => button.id)
         for (const input of inputs) {
           const valid = Boolean(
-            input.title.trim() && input.appId.trim() && input.capabilityId.trim(),
+            input.title.trim() && input.appId.trim() && input.actionId.trim(),
           )
           const promise = addButton(state, {
-            app: { id: input.appId },
             appId: input.appId,
-            capabilityId: input.capabilityId,
+            appName: input.appId,
+            protocol: TEXT_SELECTION_PROTOCOL,
+            version: '1.0.0',
+            actionId: input.actionId,
+            selectionParam: 'text',
             title: input.title,
             icon: input.icon,
-            mode: input.mode,
-            config: input.config,
-            configFields: input.configFields,
+            fixedArguments: input.fixedArguments,
+            promptParameters: [],
           })
           if (!valid) {
             await expect(promise).rejects.toThrow()
@@ -120,11 +116,8 @@ describe('浏览器直连注册表状态机属性不变量', () => {
           expect(created.id.startsWith('browser-button-')).toBe(true)
           expect(created.title).toBe(input.title.trim())
           expect(created.appId).toBe(input.appId.trim())
-          expect(created.capabilityId).toBe(input.capabilityId.trim())
-          expect(created.mode).toBe(input.mode === 'lazySelect' ? 'lazySelect' : 'direct')
-          expect(created.config).toEqual(
-            created.mode === 'lazySelect' ? {} : (input.config ?? {}),
-          )
+          expect(created.actionId).toBe(input.actionId.trim())
+          expect(created.fixedArguments).toEqual(input.fixedArguments ?? {})
           expect(created.icon).toBe(String(input.icon ?? 'sparkles'))
           expect(created.enabled).toBe(true)
 
@@ -170,7 +163,7 @@ describe('浏览器直连注册表状态机属性不变量', () => {
     )
   })
 
-  it('任意更新序列严格同步名称/图标/配置/启停，非法更新不改变状态', async () => {
+  it('任意更新序列严格同步名称/图标/固定参数/启停，非法更新不改变状态', async () => {
     await runAsyncProperty(
       fc.asyncProperty(fc.array(updateArbitrary, { maxLength: 10 }), async updates => {
         const state = new BrowserDirectState()
@@ -179,17 +172,17 @@ describe('浏览器直连注册表状态机属性不变量', () => {
           const provided = {
             title: update.title !== undefined,
             icon: update.icon !== undefined,
-            config: update.config !== undefined,
+            fixedArguments: update.fixedArguments !== undefined,
             enabled: update.enabled !== undefined,
           }
           const promise = updateButton(state, {
             id: current.id,
             ...(provided.title ? { title: update.title } : {}),
             ...(provided.icon ? { icon: update.icon } : {}),
-            ...(provided.config ? { config: update.config } : {}),
+            ...(provided.fixedArguments ? { fixedArguments: update.fixedArguments } : {}),
             ...(provided.enabled ? { enabled: update.enabled } : {}),
           })
-          if (!provided.title && !provided.icon && !provided.config && !provided.enabled) {
+          if (!provided.title && !provided.icon && !provided.fixedArguments && !provided.enabled) {
             await expect(promise).rejects.toThrow('按钮更新内容不能为空')
             expect((await listButtons(state)).find(button => button.id === current.id)).toEqual(
               current,
@@ -203,11 +196,13 @@ describe('浏览器直连注册表状态机属性不变量', () => {
             )
             continue
           }
-          const expected: RegistryButton = {
+          const expected: ActionButton = {
             ...current,
             title: provided.title ? String(update.title).trim() : current.title,
             icon: provided.icon ? String(update.icon) : current.icon,
-            config: provided.config ? { ...update.config } : current.config,
+            fixedArguments: provided.fixedArguments
+              ? { ...update.fixedArguments }
+              : current.fixedArguments,
             enabled: provided.enabled ? Boolean(update.enabled) : current.enabled,
           }
           const updated = await promise

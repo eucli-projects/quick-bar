@@ -1,276 +1,464 @@
 import * as React from 'react'
-import { Plus, Power, RefreshCw, X } from 'lucide-react'
+import { Plus, RefreshCw, X } from 'lucide-react'
 import type { DirectClient } from './types'
-import { addRegistryButton } from './registryClient'
+import { addActionButton } from './actionButtonsClient'
 import { ButtonIconPicker } from './ButtonIconPicker'
 import { randomButtonIconId } from './buttonIcons'
-import {
-  capabilityKey,
-  canLoadFieldOptions,
-  configSelectionKeyFor,
-  configToRecord,
-  type ConfigSelection,
-} from './capabilityConfig'
-import {
-  groupCapabilitiesByApp,
-  mergeCapabilitiesForApp,
-  mergeErrorsForApp,
-  type AppCapabilityGroup,
-} from './capabilityCatalog'
-import { buildCapabilityRegistration } from './capabilityRegistration'
 import { QuickActionButton } from './QuickActionButton'
+import { ParameterFieldInput } from './ParameterFieldInput'
 import {
-  fetchCapabilities,
-  queryCapabilityOptions,
-  type HostCapabilityItem,
-  type HostCapabilityConfigField,
-  type HostCapabilityError,
-  type HostCapabilityListRequest,
-} from './hostCapabilityClient'
+  canQueryDynamicOptions,
+  configurableParameters,
+  enforcePromptBindingInvariant,
+  invalidateDependentValues,
+  type ActionDescriptor,
+  type ParameterBindingMode,
+  type ParameterDescriptor,
+} from './actionParameters'
+import { buildActionButtonRegistration } from './actionRegistration'
+import {
+  beginDynamicOptionLoad,
+  clearDynamicOptionSearch,
+  DEFAULT_DYNAMIC_OPTIONS_PAGE_LIMIT,
+  failDynamicOptionLoad,
+  invalidateDynamicOptionFields,
+  shouldAutoFetchDynamicOptions,
+  submitDynamicOptionSearch,
+  succeedDynamicOptionLoad,
+  updateDynamicOptionSearchDraft,
+  type DynamicOptionFieldState,
+} from './dynamicOptionsState'
+import {
+  buildProviderCatalog,
+  TEXT_SELECTION_PROTOCOL,
+  type DiscoveredServiceError,
+  type DiscoveredServiceProvider,
+  type ProviderCatalogEntry,
+} from './serviceCatalog'
+import {
+  discoverServices,
+  listServiceActions,
+  queryServiceOptions,
+} from './serviceClient'
 
 type CapabilityBrowserProps = {
   client: DirectClient
 }
 
-type FieldOptions = Record<string, Array<{ value: string; label: string }>>
-
-type RegisterMode = 'direct' | 'lazySelect'
+type ActiveServiceSession = {
+  appId: string
+  appName: string
+  protocol: string
+  version: string
+  actions: ActionDescriptor[]
+}
 
 export function CapabilityBrowser(props: CapabilityBrowserProps) {
   const { client } = props
-  const [capabilities, setCapabilities] = React.useState<HostCapabilityItem[] | null>(null)
-  const [capabilityErrors, setCapabilityErrors] = React.useState<HostCapabilityError[]>([])
+  const [providers, setProviders] = React.useState<DiscoveredServiceProvider[] | null>(null)
+  const [diagnostics, setDiagnostics] = React.useState<DiscoveredServiceError[]>([])
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
-  const [selectedAppId, setSelectedAppId] = React.useState<string | null>(null)
-  const [selectedCapabilityKey, setSelectedCapabilityKey] = React.useState<string | null>(null)
-  const [configSelections, setConfigSelections] = React.useState<ConfigSelection>({})
-  const [fieldOptions, setFieldOptions] = React.useState<FieldOptions>({})
-  const [optionLoading, setOptionLoading] = React.useState<Record<string, boolean>>({})
-  const [buttonTitles, setButtonTitles] = React.useState<Record<string, string>>({})
-  const [buttonIconDrafts, setButtonIconDrafts] = React.useState<Record<string, string>>({})
+  const [connectingTarget, setConnectingTarget] = React.useState<string | null>(null)
+  const [activeSession, setActiveSession] = React.useState<ActiveServiceSession | null>(null)
+  const [selectedActionId, setSelectedActionId] = React.useState<string | null>(null)
+  const [formResetEpoch, setFormResetEpoch] = React.useState(0)
+  const [paramValues, setParamValues] = React.useState<Record<string, unknown>>({})
+  const [inputErrors, setInputErrors] = React.useState<Record<string, string>>({})
+  const [bindingModes, setBindingModes] = React.useState<Record<string, ParameterBindingMode>>({})
+  const [optionStates, setOptionStates] = React.useState<Record<string, DynamicOptionFieldState>>({})
+  const [buttonTitleDraft, setButtonTitleDraft] = React.useState('')
+  const [buttonIconDraft, setButtonIconDraft] = React.useState<string>('')
   const [busy, setBusy] = React.useState(false)
-  const [refreshingAppId, setRefreshingAppId] = React.useState<string | null>(null)
   const [message, setMessage] = React.useState<string | null>(null)
   const mountedRef = React.useRef(true)
+  const sessionEpochRef = React.useRef(0)
+  const optionStatesRef = React.useRef<Record<string, DynamicOptionFieldState>>({})
+
+  const commitOptionStates = React.useCallback((
+    updater: (prev: Record<string, DynamicOptionFieldState>) => Record<string, DynamicOptionFieldState>,
+  ) => {
+    const next = updater(optionStatesRef.current)
+    optionStatesRef.current = next
+    setOptionStates(next)
+  }, [])
 
   React.useEffect(() => () => {
     mountedRef.current = false
   }, [])
 
-  const loadCapabilities = React.useCallback(async (request: HostCapabilityListRequest = {}) => {
-    const targetAppId = request.appId?.trim() || ''
-    if (targetAppId) setRefreshingAppId(targetAppId)
-    else setLoading(true)
+  const loadProviders = React.useCallback(async () => {
+    setLoading(true)
     setError(null)
     setMessage(null)
     try {
-      const result = await fetchCapabilities(client, request)
-      if (mountedRef.current) {
-        if (targetAppId) {
-          setCapabilities(prev => mergeCapabilitiesForApp(prev ?? [], targetAppId, result.capabilities))
-          setCapabilityErrors(prev => mergeErrorsForApp(prev, targetAppId, result.errors))
-          setMessage(result.capabilities.length ? `已读取：${result.capabilities[0].appName || targetAppId}` : '目标应用当前没有返回可注册能力')
-        } else {
-          setCapabilities(result.capabilities)
-          setCapabilityErrors(result.errors)
-        }
-      }
+      const result = await discoverServices(client, {
+        protocol: TEXT_SELECTION_PROTOCOL,
+        includeIcon: true,
+      })
+      if (!mountedRef.current) return
+      setProviders(result.providers)
+      setDiagnostics(result.errors)
     } catch (loadError) {
-      if (mountedRef.current) {
-        const text = String((loadError as { message?: string })?.message || loadError || '获取能力列表失败')
-        if (targetAppId) setMessage(`读取失败: ${text}`)
-        else setError(text)
-      }
+      if (!mountedRef.current) return
+      setError(errorMessage(loadError, '发现划词动作服务失败'))
     } finally {
-      if (mountedRef.current) {
-        if (targetAppId) setRefreshingAppId(null)
-        else setLoading(false)
-      }
+      if (mountedRef.current) setLoading(false)
     }
   }, [client])
 
   React.useEffect(() => {
-    void loadCapabilities({ launchPolicy: 'runningOnly' })
-  }, [loadCapabilities])
+    void loadProviders()
+  }, [loadProviders])
 
-  const visibleCapabilities = capabilities ?? []
-  const appGroups = React.useMemo(
-    () => groupCapabilitiesByApp(visibleCapabilities, capabilityErrors),
-    [visibleCapabilities, capabilityErrors],
+  const catalog = React.useMemo(
+    () => buildProviderCatalog(providers ?? [], diagnostics),
+    [providers, diagnostics],
   )
-  const selectedGroup = appGroups.find(group => group.appId === selectedAppId) ?? null
-  const selectedCapability = selectedGroup?.capabilities.find(item => capabilityKey(item) === selectedCapabilityKey)
-    ?? selectedGroup?.capabilities[0]
-    ?? null
 
-  React.useEffect(() => {
-    if (!selectedAppId) return
-    const group = appGroups.find(item => item.appId === selectedAppId)
-    if (!group) {
-      setSelectedAppId(null)
-      setSelectedCapabilityKey(null)
-      return
-    }
-    if (group.capabilities.length && !group.capabilities.some(item => capabilityKey(item) === selectedCapabilityKey)) {
-      setSelectedCapabilityKey(capabilityKey(group.capabilities[0]))
-    }
-  }, [appGroups, selectedAppId, selectedCapabilityKey])
+  const selectedAction = React.useMemo(() => {
+    if (!activeSession) return null
+    return activeSession.actions.find(action => action.id === selectedActionId)
+      ?? activeSession.actions[0]
+      ?? null
+  }, [activeSession, selectedActionId])
 
-  const openGroup = React.useCallback((group: AppCapabilityGroup) => {
-    if (!group.capabilities.length) return
-    setSelectedAppId(group.appId)
-    setSelectedCapabilityKey(capabilityKey(group.capabilities[0]))
+  const resetActionForm = React.useCallback((action: ActionDescriptor | null) => {
+    sessionEpochRef.current += 1
+    setFormResetEpoch(epoch => epoch + 1)
+    setSelectedActionId(action?.id ?? null)
+    const defaults: Record<string, unknown> = {}
+    const modes: Record<string, ParameterBindingMode> = {}
+    if (action) {
+      for (const param of configurableParameters(action)) {
+        modes[param.name] = 'fixed'
+        if (param.default !== undefined) defaults[param.name] = param.default
+      }
+    }
+    setParamValues(defaults)
+    setInputErrors({})
+    setBindingModes(modes)
+    optionStatesRef.current = {}
+    setOptionStates({})
+    setButtonTitleDraft(action?.name ?? '')
+    setButtonIconDraft('')
     setMessage(null)
   }, [])
 
-  const closeGroup = React.useCallback(() => {
-    setSelectedAppId(null)
-    setSelectedCapabilityKey(null)
+  const openServiceVersion = React.useCallback(async (
+    entry: ProviderCatalogEntry,
+    version: string,
+  ) => {
+    const targetKey = `${entry.appId}@${version}`
+    setConnectingTarget(targetKey)
+    setMessage(null)
+    try {
+      const manifest = await listServiceActions(client, {
+        appId: entry.appId,
+        protocol: TEXT_SELECTION_PROTOCOL,
+        version,
+      })
+      if (!mountedRef.current) return
+      const session: ActiveServiceSession = {
+        appId: entry.appId,
+        appName: entry.name,
+        protocol: TEXT_SELECTION_PROTOCOL,
+        version,
+        actions: manifest.actions,
+      }
+      setActiveSession(session)
+      resetActionForm(manifest.actions[0] ?? null)
+    } catch (connectError) {
+      if (!mountedRef.current) return
+      setMessage(`连接 ${entry.name} (${version}) 失败：${errorMessage(connectError, '未知错误')}`)
+    } finally {
+      if (mountedRef.current) setConnectingTarget(null)
+    }
+  }, [client, resetActionForm])
+
+  const closeModal = React.useCallback(() => {
+    sessionEpochRef.current += 1
+    optionStatesRef.current = {}
+    setOptionStates({})
+    setActiveSession(null)
+    setSelectedActionId(null)
   }, [])
 
-  const loadFieldOptions = React.useCallback(async (item: HostCapabilityItem, field: HostCapabilityConfigField) => {
-    const optionKey = configSelectionKeyFor(item, field)
-    if (fieldOptions[optionKey]) return
-    setOptionLoading(prev => ({ ...prev, [optionKey]: true }))
-    try {
-      const result = await queryCapabilityOptions(client, {
-        app: item.app,
-        capabilityId: item.capabilityId,
-        optionSource: field.optionSource,
-        config: configToRecord(item.configFields ?? [], configSelections, candidate =>
-          configSelectionKeyFor(item, candidate),
-        ),
-      })
-      const options = result.options
-      if (options.length > 0) {
-        setFieldOptions(prev => ({ ...prev, [optionKey]: options }))
-        if (!configSelections[optionKey]) {
-          setConfigSelections(prev => ({ ...prev, [optionKey]: options[0].value }))
-        }
-      }
-    } catch (optionsError) {
-      setMessage(`获取选项失败: ${String((optionsError as { message?: string })?.message || optionsError)}`)
-    } finally {
-      setOptionLoading(prev => ({ ...prev, [optionKey]: false }))
+  const executeOptionQuery = React.useCallback(async (
+    session: ActiveServiceSession,
+    action: ActionDescriptor,
+    param: ParameterDescriptor,
+    values: Record<string, unknown>,
+    mode: 'replace' | 'append',
+  ) => {
+    const cacheKey = `${action.id}:${param.name}`
+    const epoch = sessionEpochRef.current
+    const current = optionStatesRef.current[cacheKey]
+    if (mode === 'append' && (!current?.hasMore || !current.nextCursor || current.status === 'loadingMore')) {
+      return
     }
-  }, [client, configSelections, fieldOptions])
+    const started = beginDynamicOptionLoad(current, param, values, { mode })
+    commitOptionStates(prev => ({ ...prev, [cacheKey]: started.state }))
+
+    const supportsSearch = param.valueSource?.kind === 'dynamic' && param.valueSource.supportsSearch === true
+    const supportsPagination = param.valueSource?.kind === 'dynamic' && param.valueSource.supportsPagination === true
+    try {
+      const response = await queryServiceOptions(client, {
+        appId: session.appId,
+        protocol: session.protocol,
+        version: session.version,
+        actionId: action.id,
+        parameter: param.name,
+        arguments: values,
+        ...(supportsSearch && started.search ? { search: started.search } : {}),
+        ...(supportsPagination && started.cursor ? { cursor: started.cursor } : {}),
+        ...(supportsPagination ? { limit: DEFAULT_DYNAMIC_OPTIONS_PAGE_LIMIT } : {}),
+      })
+      if (!mountedRef.current || sessionEpochRef.current !== epoch) return
+      commitOptionStates(prev => ({
+        ...prev,
+        [cacheKey]: succeedDynamicOptionLoad(prev[cacheKey], started.requestId, response, mode),
+      }))
+    } catch (optionsError) {
+      if (!mountedRef.current || sessionEpochRef.current !== epoch) return
+      const errText = `获取「${param.label}」动态选项失败：${errorMessage(optionsError, '未知错误')}`
+      commitOptionStates(prev => ({
+        ...prev,
+        [cacheKey]: failDynamicOptionLoad(prev[cacheKey], started.requestId, errText),
+      }))
+    }
+  }, [client, commitOptionStates])
 
   React.useEffect(() => {
-    if (!selectedCapability?.configFields?.length) return
-    const keyOf = (field: HostCapabilityConfigField) => configSelectionKeyFor(selectedCapability, field)
-    for (const field of selectedCapability.configFields) {
-      if (!canLoadFieldOptions(selectedCapability.configFields, field, configSelections, keyOf)) continue
-      void loadFieldOptions(selectedCapability, field)
+    if (!activeSession || !selectedAction) return
+    for (const param of configurableParameters(selectedAction)) {
+      if (bindingModes[param.name] === 'prompt') continue
+      const cacheKey = `${selectedAction.id}:${param.name}`
+      if (!shouldAutoFetchDynamicOptions(param, optionStatesRef.current[cacheKey], paramValues)) {
+        continue
+      }
+      void executeOptionQuery(activeSession, selectedAction, param, paramValues, 'replace')
     }
-  }, [selectedCapability, loadFieldOptions, configSelections])
+  }, [activeSession, selectedAction, bindingModes, paramValues, optionStates, executeOptionQuery])
 
-  const updateConfigSelection = React.useCallback((item: HostCapabilityItem, field: HostCapabilityConfigField, value: string) => {
-    const fields = item.configFields ?? []
-    const fieldIndex = fields.findIndex(candidate => candidate.id === field.id)
-    setConfigSelections(prev => {
-      const next = { ...prev, [configSelectionKeyFor(item, field)]: value }
-      for (const dependentField of fields.slice(fieldIndex + 1)) {
-        delete next[configSelectionKeyFor(item, dependentField)]
-      }
-      return next
-    })
-    setFieldOptions(prev => {
+  const handleParamValueChange = React.useCallback((
+    param: ParameterDescriptor,
+    nextValue: unknown,
+    inputError?: string | null,
+  ) => {
+    if (!selectedAction) return
+    const configurable = configurableParameters(selectedAction)
+    const { nextValues, clearedNames } = invalidateDependentValues(
+      configurable,
+      paramValues,
+      param.name,
+      nextValue,
+    )
+    setParamValues(nextValues)
+    setInputErrors(prev => {
       const next = { ...prev }
-      for (const dependentField of fields.slice(fieldIndex + 1)) {
-        delete next[configSelectionKeyFor(item, dependentField)]
+      if (inputError) next[param.name] = inputError
+      else delete next[param.name]
+      for (const name of clearedNames) delete next[name]
+      return next
+    })
+    if (clearedNames.length > 0) {
+      commitOptionStates(prev => invalidateDynamicOptionFields(
+        prev,
+        clearedNames.map(name => `${selectedAction.id}:${name}`),
+      ))
+    }
+  }, [commitOptionStates, paramValues, selectedAction])
+
+  const handleBindingModeChange = React.useCallback((
+    param: ParameterDescriptor,
+    nextMode: ParameterBindingMode,
+  ) => {
+    if (!selectedAction) return
+    const configurable = configurableParameters(selectedAction)
+    const nextModes = enforcePromptBindingInvariant(configurable, bindingModes, param.name, nextMode)
+    setBindingModes(nextModes)
+    setInputErrors(prev => {
+      const next = { ...prev }
+      for (const item of configurable) {
+        if (nextModes[item.name] === 'prompt') delete next[item.name]
       }
       return next
     })
-  }, [])
+  }, [bindingModes, selectedAction])
 
-  const updateButtonTitle = React.useCallback((item: HostCapabilityItem, value: string) => {
-    setButtonTitles(prev => ({ ...prev, [capabilityKey(item)]: value }))
-  }, [])
+  const handleSearchDraftChange = React.useCallback((param: ParameterDescriptor, draft: string) => {
+    if (!selectedAction) return
+    const cacheKey = `${selectedAction.id}:${param.name}`
+    commitOptionStates(prev => ({
+      ...prev,
+      [cacheKey]: updateDynamicOptionSearchDraft(prev[cacheKey], param, paramValues, draft),
+    }))
+  }, [commitOptionStates, paramValues, selectedAction])
 
-  const updateButtonIcon = React.useCallback((item: HostCapabilityItem, value: string) => {
-    setButtonIconDrafts(prev => ({ ...prev, [capabilityKey(item)]: value }))
-  }, [])
+  const handleSearchSubmit = React.useCallback((param: ParameterDescriptor) => {
+    if (!selectedAction) return
+    const cacheKey = `${selectedAction.id}:${param.name}`
+    commitOptionStates(prev => {
+      const current = prev[cacheKey]
+      const submitted = submitDynamicOptionSearch(current, param, paramValues, current?.searchDraft ?? '')
+      return { ...prev, [cacheKey]: submitted }
+    })
+  }, [commitOptionStates, paramValues, selectedAction])
 
-  const handleRegister = React.useCallback(async (item: HostCapabilityItem, mode: RegisterMode) => {
+  const handleSearchClear = React.useCallback((param: ParameterDescriptor) => {
+    if (!selectedAction) return
+    const cacheKey = `${selectedAction.id}:${param.name}`
+    commitOptionStates(prev => ({
+      ...prev,
+      [cacheKey]: clearDynamicOptionSearch(prev[cacheKey], param, paramValues),
+    }))
+  }, [commitOptionStates, paramValues, selectedAction])
+
+  const handleLoadMoreOptions = React.useCallback((param: ParameterDescriptor) => {
+    if (!activeSession || !selectedAction) return
+    void executeOptionQuery(activeSession, selectedAction, param, paramValues, 'append')
+  }, [activeSession, executeOptionQuery, paramValues, selectedAction])
+
+  const handleRetryOptions = React.useCallback((param: ParameterDescriptor) => {
+    if (!activeSession || !selectedAction) return
+    const cacheKey = `${selectedAction.id}:${param.name}`
+    const current = optionStatesRef.current[cacheKey]
+    const retryMode = current && current.options.length > 0 && current.hasMore && current.nextCursor
+      ? 'append'
+      : 'replace'
+    void executeOptionQuery(activeSession, selectedAction, param, paramValues, retryMode)
+  }, [activeSession, executeOptionQuery, paramValues, selectedAction])
+
+  const handleRegister = React.useCallback(async (forceAllPrompt: boolean) => {
+    if (!activeSession || !selectedAction) return
     setBusy(true)
     setMessage(null)
     try {
-      const decision = buildCapabilityRegistration(item, mode, configSelections, {
-        titleDraft: buttonTitles[capabilityKey(item)],
-        iconDraft: buttonIconDrafts[capabilityKey(item)],
+      const configurable = configurableParameters(selectedAction)
+      const effectiveModes: Record<string, ParameterBindingMode> = forceAllPrompt
+        ? Object.fromEntries(configurable.map(param => [param.name, 'prompt' as const]))
+        : bindingModes
+      const decision = buildActionButtonRegistration({
+        appId: activeSession.appId,
+        appName: activeSession.appName,
+        protocol: activeSession.protocol,
+        version: activeSession.version,
+        action: selectedAction,
+        bindingModes: effectiveModes,
+        values: paramValues,
+        inputErrors: forceAllPrompt ? {} : inputErrors,
+        titleDraft: buttonTitleDraft,
+        iconDraft: buttonIconDraft,
       })
       if (!decision.ok) {
         setMessage(decision.message)
         return
       }
-      await addRegistryButton(client, decision.input)
-      setMessage(`已注册：${decision.input.title}`)
+      await addActionButton(client, decision.input)
+      setMessage(`已注册按钮：${decision.input.title}`)
     } catch (registerError) {
-      setMessage(`注册失败: ${String((registerError as { message?: string })?.message || registerError)}`)
+      setMessage(`注册失败：${errorMessage(registerError, '未知错误')}`)
     } finally {
       setBusy(false)
     }
-  }, [buttonIconDrafts, buttonTitles, client, configSelections])
+  }, [activeSession, bindingModes, buttonIconDraft, buttonTitleDraft, client, inputErrors, paramValues, selectedAction])
 
-  if (loading) return <section className="quickbar-capability-loading" aria-label="能力列表加载中">加载能力清单...</section>
-  if (error) return <section className="quickbar-error-card" role="alert">{error}</section>
-  if (!appGroups.length) {
-    return <section className="quickbar-capability-empty" aria-label="无可用能力">暂无可用能力。默认只读取已运行 App；请先启动目标 App 后再刷新。</section>
+  if (loading) {
+    return <section className="quickbar-capability-loading" aria-label="服务列表加载中">发现划词动作服务中...</section>
+  }
+  if (error) {
+    return (
+      <section className="quickbar-error-card" role="alert">
+        <p>{error}</p>
+        <QuickActionButton variant="secondary" compact icon={<RefreshCw size={15} />} onClick={() => void loadProviders()}>
+          重试发现
+        </QuickActionButton>
+      </section>
+    )
   }
 
   return (
-    <section className="quickbar-capability-browser" aria-label="能力浏览">
+    <section className="quickbar-capability-browser" aria-label="服务发现与动作注册">
       <div className="quickbar-capability-header">
         <div>
-          <h2>应用能力</h2>
-          <p className="quickbar-muted">一个卡片对应一个 App。打开卡片后选择具体能力并注册为浮动条按钮。</p>
+          <h2>划词动作服务（{TEXT_SELECTION_PROTOCOL}）</h2>
+          <p className="quickbar-muted">静态发现已声明该协议的应用版本。点击具体版本建立直连并注册按钮（不会自动启动未运行应用）。</p>
         </div>
         <QuickActionButton
           variant="primary"
           compact
           icon={<RefreshCw size={15} />}
-          disabled={loading || !!refreshingAppId}
-          onClick={() => void loadCapabilities({ launchPolicy: 'runningOnly' })}
+          disabled={loading || connectingTarget !== null}
+          onClick={() => void loadProviders()}
         >
-          刷新已运行 App
+          刷新服务列表
         </QuickActionButton>
       </div>
 
       {message ? (
-        <div className={`quickbar-capability-message ${message.startsWith('已') ? 'quickbar-capability-message-ok' : 'quickbar-capability-message-error'}`} role="alert">
+        <div
+          className={`quickbar-capability-message ${message.startsWith('已') ? 'quickbar-capability-message-ok' : 'quickbar-capability-message-error'}`}
+          role="alert"
+        >
           {message}
         </div>
       ) : null}
 
-      <div className="quickbar-app-card-grid">
-        {appGroups.map(group => (
-          <AppCapabilityCard
-            key={group.appId}
-            group={group}
-            refreshing={refreshingAppId === group.appId}
-            onOpen={() => openGroup(group)}
-            onRefresh={() => void loadCapabilities({ appId: group.appId, launchPolicy: 'allowLaunch' })}
-          />
-        ))}
-      </div>
+      {catalog.providers.length === 0 ? (
+        <section className="quickbar-capability-empty" aria-label="无可用服务">
+          当前宿主中暂无声明 {TEXT_SELECTION_PROTOCOL} 协议的应用。
+        </section>
+      ) : (
+        <div className="quickbar-app-card-grid">
+          {catalog.providers.map(entry => (
+            <ServiceProviderCard
+              key={entry.appId}
+              entry={entry}
+              connectingTarget={connectingTarget}
+              onSelectVersion={version => void openServiceVersion(entry, version)}
+            />
+          ))}
+        </div>
+      )}
 
-      {selectedGroup ? (
-        <CapabilityRegisterModal
-          group={selectedGroup}
-          selectedCapability={selectedCapability}
-          selectedCapabilityKey={selectedCapabilityKey}
-          configSelections={configSelections}
-          fieldOptions={fieldOptions}
-          optionLoading={optionLoading}
-          buttonTitles={buttonTitles}
-          buttonIconDrafts={buttonIconDrafts}
+      {catalog.diagnostics.length > 0 ? (
+        <section className="quickbar-panel" aria-label="声明诊断错误">
+          <h3>发现诊断（已隔离，不影响合法服务）</h3>
+          <ul>
+            {catalog.diagnostics.map((diag, idx) => (
+              <li key={`${diag.appId}-${diag.index ?? 'file'}-${idx}`} className="quickbar-app-card-error">
+                <strong>{diag.appId}</strong>
+                {typeof diag.index === 'number' ? ` #${diag.index}` : ''} [{diag.code}]：{diag.message}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {activeSession ? (
+        <ServiceActionRegisterModal
+          session={activeSession}
+          selectedAction={selectedAction}
+          formResetEpoch={formResetEpoch}
+          paramValues={paramValues}
+          inputErrors={inputErrors}
+          bindingModes={bindingModes}
+          optionStates={optionStates}
+          titleDraft={buttonTitleDraft}
+          iconDraft={buttonIconDraft}
           busy={busy}
-          onClose={closeGroup}
-          onSelectCapability={setSelectedCapabilityKey}
-          onConfigChange={updateConfigSelection}
-          onTitleChange={updateButtonTitle}
-          onIconChange={updateButtonIcon}
+          onClose={closeModal}
+          onSelectAction={resetActionForm}
+          onParamValueChange={handleParamValueChange}
+          onBindingModeChange={handleBindingModeChange}
+          onSearchDraftChange={handleSearchDraftChange}
+          onSearchSubmit={handleSearchSubmit}
+          onSearchClear={handleSearchClear}
+          onLoadMoreOptions={handleLoadMoreOptions}
+          onRetryOptions={handleRetryOptions}
+          onTitleChange={setButtonTitleDraft}
+          onIconChange={setButtonIconDraft}
           onRegister={handleRegister}
         />
       ) : null}
@@ -278,60 +466,88 @@ export function CapabilityBrowser(props: CapabilityBrowserProps) {
   )
 }
 
-function AppCapabilityCard(props: {
-  group: AppCapabilityGroup
-  refreshing: boolean
-  onOpen: () => void
-  onRefresh: () => void
+function ServiceProviderCard(props: {
+  entry: ProviderCatalogEntry
+  connectingTarget: string | null
+  onSelectVersion: (version: string) => void
 }) {
-  const { group, refreshing, onOpen, onRefresh } = props
-  const primaryError = group.errors[0]
+  const { entry, connectingTarget, onSelectVersion } = props
   return (
     <article className="quickbar-app-card">
-      <button type="button" className="quickbar-app-card-main" onClick={onOpen} disabled={!group.capabilities.length}>
-        <span className="quickbar-app-card-title">{group.appName || group.appId}</span>
-        <span className="quickbar-app-card-meta">{group.capabilities.length ? `${group.capabilities.length} 项能力` : '暂无可注册能力'}</span>
-      </button>
-      {primaryError ? <p className="quickbar-app-card-error">{primaryError.message || '读取能力失败'}</p> : null}
-      {primaryError?.appId && primaryError.canLaunch !== false ? (
-        <QuickActionButton variant="subtle" compact icon={<Power size={15} />} disabled={refreshing} onClick={onRefresh}>
-          {refreshing ? '读取中...' : '启动并读取'}
-        </QuickActionButton>
-      ) : null}
+      <div className="quickbar-app-card-main">
+        {entry.icon ? <img src={entry.icon} alt="" width={24} height={24} /> : null}
+        <span className="quickbar-app-card-title">{entry.name}</span>
+        <span className="quickbar-app-card-meta">应用 ID：{entry.appId}</span>
+      </div>
+      <div className="quickbar-capability-card-actions">
+        {entry.versionEntries.map(ver => {
+          const targetKey = `${entry.appId}@${ver.version}`
+          const isConnecting = connectingTarget === targetKey
+          return (
+            <QuickActionButton
+              key={ver.version}
+              variant={ver.supported ? 'primary' : 'ghost'}
+              compact
+              disabled={!ver.supported || connectingTarget !== null}
+              onClick={() => onSelectVersion(ver.version)}
+            >
+              {isConnecting
+                ? `连接 ${ver.version}...`
+                : ver.supported
+                  ? `连接 v${ver.version}`
+                  : `v${ver.version}（不兼容）`}
+            </QuickActionButton>
+          )
+        })}
+      </div>
     </article>
   )
 }
 
-function CapabilityRegisterModal(props: {
-  group: AppCapabilityGroup
-  selectedCapability: HostCapabilityItem | null
-  selectedCapabilityKey: string | null
-  configSelections: ConfigSelection
-  fieldOptions: FieldOptions
-  optionLoading: Record<string, boolean>
-  buttonTitles: Record<string, string>
-  buttonIconDrafts: Record<string, string>
+function ServiceActionRegisterModal(props: {
+  session: ActiveServiceSession
+  selectedAction: ActionDescriptor | null
+  formResetEpoch: number
+  paramValues: Record<string, unknown>
+  inputErrors: Record<string, string>
+  bindingModes: Record<string, ParameterBindingMode>
+  optionStates: Record<string, DynamicOptionFieldState>
+  titleDraft: string
+  iconDraft: string
   busy: boolean
   onClose: () => void
-  onSelectCapability: (key: string) => void
-  onConfigChange: (item: HostCapabilityItem, field: HostCapabilityConfigField, value: string) => void
-  onTitleChange: (item: HostCapabilityItem, value: string) => void
-  onIconChange: (item: HostCapabilityItem, value: string) => void
-  onRegister: (item: HostCapabilityItem, mode: RegisterMode) => void
+  onSelectAction: (action: ActionDescriptor) => void
+  onParamValueChange: (param: ParameterDescriptor, value: unknown, inputError?: string | null) => void
+  onBindingModeChange: (param: ParameterDescriptor, mode: ParameterBindingMode) => void
+  onSearchDraftChange: (param: ParameterDescriptor, draft: string) => void
+  onSearchSubmit: (param: ParameterDescriptor) => void
+  onSearchClear: (param: ParameterDescriptor) => void
+  onLoadMoreOptions: (param: ParameterDescriptor) => void
+  onRetryOptions: (param: ParameterDescriptor) => void
+  onTitleChange: (value: string) => void
+  onIconChange: (value: string) => void
+  onRegister: (forceAllPrompt: boolean) => void
 }) {
   const {
-    group,
-    selectedCapability,
-    selectedCapabilityKey,
-    configSelections,
-    fieldOptions,
-    optionLoading,
-    buttonTitles,
-    buttonIconDrafts,
+    session,
+    selectedAction,
+    formResetEpoch,
+    paramValues,
+    inputErrors,
+    bindingModes,
+    optionStates,
+    titleDraft,
+    iconDraft,
     busy,
     onClose,
-    onSelectCapability,
-    onConfigChange,
+    onSelectAction,
+    onParamValueChange,
+    onBindingModeChange,
+    onSearchDraftChange,
+    onSearchSubmit,
+    onSearchClear,
+    onLoadMoreOptions,
+    onRetryOptions,
     onTitleChange,
     onIconChange,
     onRegister,
@@ -345,64 +561,99 @@ function CapabilityRegisterModal(props: {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose])
 
+  const configurable = selectedAction ? configurableParameters(selectedAction) : []
+  const seed = selectedAction ? `${session.appId}:${session.version}:${selectedAction.id}` : session.appId
+  const hasInvalidFixedInput = configurable.some(
+    param => bindingModes[param.name] !== 'prompt' && Boolean(inputErrors[param.name]),
+  )
+
   return (
-    <div className="quickbar-capability-modal-backdrop" role="presentation" onMouseDown={event => {
-      if (event.target === event.currentTarget) onClose()
-    }}>
-      <section className="quickbar-capability-modal" role="dialog" aria-modal="true" aria-label={`${group.appName || group.appId} 能力注册`}>
+    <div
+      className="quickbar-capability-modal-backdrop"
+      role="presentation"
+      onMouseDown={event => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <section
+        className="quickbar-capability-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${session.appName} 动作注册`}
+      >
         <header className="quickbar-capability-modal-header">
           <div>
-            <h3>{group.appName || group.appId}</h3>
-            <p>{group.capabilities.length} 项可注册能力</p>
+            <h3>{session.appName}（v{session.version}）</h3>
+            <p>{session.actions.length} 个可注册动作</p>
           </div>
-          <button type="button" className="quickbar-modal-close-button" onClick={onClose} aria-label="关闭能力选择">
+          <button type="button" className="quickbar-modal-close-button" onClick={onClose} aria-label="关闭动作选择">
             <X size={18} />
           </button>
         </header>
 
         <div className="quickbar-capability-modal-body">
-          <div className="quickbar-capability-modal-list" aria-label="能力列表">
-            {group.capabilities.map(item => {
-              const itemKey = capabilityKey(item)
-              return (
-                <button
-                  key={itemKey}
-                  type="button"
-                  className={itemKey === selectedCapabilityKey ? 'quickbar-capability-choice-active' : ''}
-                  onClick={() => onSelectCapability(itemKey)}
-                >
-                  <span>{item.title || item.capabilityId}</span>
-                  <small>{item.capabilityId}</small>
-                </button>
-              )
-            })}
+          <div className="quickbar-capability-modal-list" aria-label="动作列表">
+            {session.actions.map(action => (
+              <button
+                key={action.id}
+                type="button"
+                className={action.id === selectedAction?.id ? 'quickbar-capability-choice-active' : ''}
+                onClick={() => onSelectAction(action)}
+              >
+                <span>{action.name}</span>
+                <small>{action.id}</small>
+              </button>
+            ))}
           </div>
 
           <div className="quickbar-capability-modal-detail">
-            {selectedCapability ? (
+            {selectedAction ? (
               <>
-                <h4>{selectedCapability.title || selectedCapability.capabilityId}</h4>
-                {selectedCapability.description ? <p className="quickbar-muted">{selectedCapability.description}</p> : null}
+                <h4>{selectedAction.name}</h4>
+                {selectedAction.description ? <p className="quickbar-muted">{selectedAction.description}</p> : null}
+                <p className="quickbar-muted">
+                  划选文本自动绑定到参数：<code>{selectedAction.selectionParam}</code>
+                </p>
 
-                {selectedCapability.configFields?.length ? (
+                {configurable.length > 0 ? (
                   <div className="quickbar-capability-config-fields">
-                    {selectedCapability.configFields.map(field => {
-                      const fieldKey = configSelectionKeyFor(selectedCapability, field)
+                    {configurable.map(param => {
+                      const mode: ParameterBindingMode = bindingModes[param.name] === 'prompt' ? 'prompt' : 'fixed'
+                      const cacheKey = `${selectedAction.id}:${param.name}`
+                      const waitingDeps = param.valueSource?.kind === 'dynamic'
+                        && !canQueryDynamicOptions(param, paramValues)
+
                       return (
-                        <CapabilityConfigField
-                          key={fieldKey}
-                          field={field}
-                          value={configSelections[fieldKey] || ''}
-                          options={fieldOptions[fieldKey]}
-                          loading={optionLoading[fieldKey]}
-                          waitingForPrevious={!canLoadFieldOptions(
-                            selectedCapability.configFields ?? [],
-                            field,
-                            configSelections,
-                            candidate => configSelectionKeyFor(selectedCapability, candidate),
+                        <div key={`${formResetEpoch}:${param.name}`} className="quickbar-capability-field">
+                          <div className="quickbar-capability-field-label">
+                            <span>{param.label}{param.required ? ' *' : ''}</span>
+                            <label style={{ marginLeft: '0.75rem', fontWeight: 'normal' }}>
+                              <input
+                                type="checkbox"
+                                checked={mode === 'prompt'}
+                                onChange={event => onBindingModeChange(param, event.target.checked ? 'prompt' : 'fixed')}
+                              />
+                              {' '}运行时临时填写
+                            </label>
+                          </div>
+                          {mode === 'prompt' ? (
+                            <span className="quickbar-capability-field-loading">点击悬浮条按钮时现场选择或填写</span>
+                          ) : (
+                            <ParameterFieldInput
+                              parameter={param}
+                              value={paramValues[param.name]}
+                              optionState={optionStates[cacheKey]}
+                              waitingForDependencies={waitingDeps}
+                              inputError={inputErrors[param.name] ?? null}
+                              onChange={(nextVal, err) => onParamValueChange(param, nextVal, err)}
+                              onSearchDraftChange={draft => onSearchDraftChange(param, draft)}
+                              onSearchSubmit={() => onSearchSubmit(param)}
+                              onSearchClear={() => onSearchClear(param)}
+                              onLoadMoreOptions={() => onLoadMoreOptions(param)}
+                              onRetryOptions={() => onRetryOptions(param)}
+                            />
                           )}
-                          onChange={value => onConfigChange(selectedCapability, field, value)}
-                        />
+                        </div>
                       )
                     })}
                   </div>
@@ -411,34 +662,44 @@ function CapabilityRegisterModal(props: {
                 <ButtonIconPicker
                   title="按钮图标"
                   description="按钮条里只显示图标，鼠标放上去才会看到按钮名字。"
-                  seed={capabilityKey(selectedCapability)}
-                  value={buttonIconDrafts[capabilityKey(selectedCapability)] ?? selectedCapability.icon ?? null}
-                  onPick={iconId => onIconChange(selectedCapability, iconId)}
-                  onRandom={() => onIconChange(selectedCapability, randomButtonIconId(buttonIconDrafts[capabilityKey(selectedCapability)] ?? selectedCapability.icon))}
+                  seed={seed}
+                  value={iconDraft || null}
+                  onPick={onIconChange}
+                  onRandom={() => onIconChange(randomButtonIconId(iconDraft || undefined))}
                 />
 
                 <label className="quickbar-capability-field">
                   <span className="quickbar-capability-field-label">按钮名称 *</span>
                   <input
                     type="text"
-                    value={buttonTitles[capabilityKey(selectedCapability)] ?? selectedCapability.title ?? selectedCapability.capabilityId}
-                    onChange={event => onTitleChange(selectedCapability, event.target.value)}
+                    value={titleDraft}
+                    onChange={event => onTitleChange(event.target.value)}
                   />
                 </label>
 
                 <div className="quickbar-capability-card-actions">
-                  <QuickActionButton variant="primary" icon={<Plus size={16} />} onClick={() => onRegister(selectedCapability, 'direct')} disabled={busy}>
+                  <QuickActionButton
+                    variant="primary"
+                    icon={<Plus size={16} />}
+                    onClick={() => onRegister(false)}
+                    disabled={busy || hasInvalidFixedInput}
+                  >
                     注册为悬浮栏按钮
                   </QuickActionButton>
-                  {hasConfigFields(selectedCapability) ? (
-                    <QuickActionButton variant="secondary" icon={<Plus size={16} />} onClick={() => onRegister(selectedCapability, 'lazySelect')} disabled={busy}>
-                      注册为临时选择
+                  {configurable.length > 0 ? (
+                    <QuickActionButton
+                      variant="secondary"
+                      icon={<Plus size={16} />}
+                      onClick={() => onRegister(true)}
+                      disabled={busy}
+                    >
+                      全部临时填写并注册
                     </QuickActionButton>
                   ) : null}
                 </div>
               </>
             ) : (
-              <p className="quickbar-muted">这个 App 当前没有可注册能力。</p>
+              <p className="quickbar-muted">该服务版本当前没有可注册动作。</p>
             )}
           </div>
         </div>
@@ -447,34 +708,6 @@ function CapabilityRegisterModal(props: {
   )
 }
 
-function CapabilityConfigField(props: {
-  field: HostCapabilityConfigField
-  value: string
-  options?: Array<{ value: string; label: string }>
-  loading: boolean
-  waitingForPrevious: boolean
-  onChange: (value: string) => void
-}) {
-  const { field, value, options, loading, waitingForPrevious, onChange } = props
-  return (
-    <label className="quickbar-capability-field">
-      <span className="quickbar-capability-field-label">{field.label}{field.required ? ' *' : ''}</span>
-      {loading ? (
-        <span className="quickbar-capability-field-loading">加载选项中...</span>
-      ) : options?.length ? (
-        <select value={value} onChange={event => onChange(event.target.value)}>
-          <option value="">请选择</option>
-          {options.map(option => (
-            <option key={option.value} value={option.value}>{option.label}</option>
-          ))}
-        </select>
-      ) : (
-        <span className="quickbar-capability-field-loading">{waitingForPrevious ? '请先选择上方配置' : '暂无可用选项'}</span>
-      )}
-    </label>
-  )
-}
-
-function hasConfigFields(item: HostCapabilityItem | null): boolean {
-  return Boolean(item?.configFields?.length)
+function errorMessage(error: unknown, fallback: string): string {
+  return String((error as { message?: string })?.message || error || fallback)
 }

@@ -1,4 +1,4 @@
-import type { HostCapabilityConfigField } from './hostCapabilityClient'
+import type { ParameterDescriptor } from './actionParameters'
 
 export type FwLaunchInfo = {
   launched: boolean
@@ -27,12 +27,17 @@ export type ResultPopupPayload = {
   title: string
   status: ResultPopupStatus
   text?: string | null
+  data?: unknown
   errorText?: string | null
   selectedText?: string | null
-  app?: Record<string, unknown> | null
   appId?: string | null
-  capabilityId?: string | null
-  configFields?: HostCapabilityConfigField[] | null
+  appName?: string | null
+  protocol?: string | null
+  version?: string | null
+  actionId?: string | null
+  selectionParam?: string | null
+  fixedArguments?: Record<string, unknown> | null
+  promptParameters?: ParameterDescriptor[] | null
 }
 
 export type ShortcutStatus = {
@@ -71,18 +76,18 @@ export type DirectClient = {
   close(): void
 }
 
-export type RegistryButtonMode = 'direct' | 'lazySelect'
-
-export type RegistryButton = {
+export type ActionButton = {
   id: string
-  app: Record<string, unknown>
   appId: string
-  capabilityId: string
+  appName: string
+  protocol: string
+  version: string
+  actionId: string
+  selectionParam: string
   title: string
   icon: string
-  mode: RegistryButtonMode
-  config: Record<string, unknown>
-  configFields: HostCapabilityConfigField[]
+  fixedArguments: Record<string, unknown>
+  promptParameters: ParameterDescriptor[]
   enabled?: boolean
   createdAt: string
 }
@@ -91,19 +96,25 @@ export type ToolbarButtonDirectResult = {
   kind: 'directResult'
   title: string
   text: string
+  data?: unknown
 }
 
-export type ToolbarButtonLazySelectResult = {
-  kind: 'lazySelect'
+export type ToolbarButtonPromptResult = {
+  kind: 'promptRequired'
   title: string
   buttonId: string
-  app: Record<string, unknown>
+  selectedText: string
   appId: string
-  capabilityId: string
-  configFields: HostCapabilityConfigField[]
+  appName: string
+  protocol: string
+  version: string
+  actionId: string
+  selectionParam: string
+  fixedArguments: Record<string, unknown>
+  promptParameters: ParameterDescriptor[]
 }
 
-export type ToolbarButtonClickResult = ToolbarButtonDirectResult | ToolbarButtonLazySelectResult
+export type ToolbarButtonClickResult = ToolbarButtonDirectResult | ToolbarButtonPromptResult
 
 export const DEFAULT_LAUNCH_INFO: FwLaunchInfo = {
   launched: false,
