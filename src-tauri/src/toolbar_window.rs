@@ -15,8 +15,9 @@ use tokio::sync::Notify;
 
 use crate::{
     quick_bar_backend::{
-        CapabilityCall, CapabilityCallSlot, QuickBarBackendState, ToolbarButtonClickOutcome,
-        ToolbarExternalAction, ToolbarRuntimeCommand, ToolbarRuntimeFacts,
+        ActionCall, ActionCallSlot, PromptRequestContext, QuickBarBackendState,
+        ToolbarButtonClickOutcome, ToolbarExternalAction, ToolbarRuntimeCommand,
+        ToolbarRuntimeFacts,
     },
     result_window_preferences::{
         self, ResultWindowCloseMode, ResultWindowDisplayMode, ResultWindowPreferencesState,
@@ -83,17 +84,27 @@ pub(crate) struct ResultPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    data: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     error_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selected_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    app: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     app_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    capability_id: Option<String>,
+    app_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    config_fields: Option<Vec<serde_json::Value>>,
+    protocol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    action_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selection_param: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fixed_arguments: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prompt_parameters: Option<Vec<serde_json::Value>>,
 }
 
 impl ResultPayload {
@@ -102,18 +113,24 @@ impl ResultPayload {
             title,
             status: status.to_string(),
             text: None,
+            data: None,
             error_text: None,
             selected_text: None,
-            app: None,
             app_id: None,
-            capability_id: None,
-            config_fields: None,
+            app_name: None,
+            protocol: None,
+            version: None,
+            action_id: None,
+            selection_param: None,
+            fixed_arguments: None,
+            prompt_parameters: None,
         }
     }
 
-    fn done(title: String, text: String) -> Self {
+    fn done(title: String, text: String, data: Option<serde_json::Value>) -> Self {
         Self {
             text: Some(text),
+            data,
             ..Self::new(title, "done")
         }
     }
@@ -125,21 +142,18 @@ impl ResultPayload {
         }
     }
 
-    fn selecting(
-        title: String,
-        selected_text: String,
-        app: serde_json::Value,
-        app_id: String,
-        capability_id: String,
-        config_fields: Vec<serde_json::Value>,
-    ) -> Self {
+    fn selecting(prompt: PromptRequestContext) -> Self {
         Self {
-            selected_text: Some(selected_text),
-            app: Some(app),
-            app_id: Some(app_id),
-            capability_id: Some(capability_id),
-            config_fields: Some(config_fields),
-            ..Self::new(title, "selecting")
+            selected_text: Some(prompt.selected_text),
+            app_id: Some(prompt.app_id),
+            app_name: Some(prompt.app_name),
+            protocol: Some(prompt.protocol),
+            version: Some(prompt.version),
+            action_id: Some(prompt.action_id),
+            selection_param: Some(prompt.selection_param),
+            fixed_arguments: Some(prompt.fixed_arguments),
+            prompt_parameters: Some(prompt.prompt_parameters),
+            ..Self::new(prompt.title, "selecting")
         }
     }
 }
@@ -158,7 +172,7 @@ pub(crate) struct ToolbarState {
     result_ready_notify: Notify,
     cached_buttons: Mutex<Option<Vec<ToolbarButtonItem>>>,
     native_toolbar: Mutex<Option<Arc<NativeToolbarController>>>,
-    capability_calls: Mutex<Option<Arc<CapabilityCallSlot>>>,
+    action_calls: Mutex<Option<Arc<ActionCallSlot>>>,
 }
 
 impl Default for ToolbarState {
@@ -171,7 +185,7 @@ impl Default for ToolbarState {
             result_ready_notify: Notify::new(),
             cached_buttons: Mutex::new(None),
             native_toolbar: Mutex::new(None),
-            capability_calls: Mutex::new(None),
+            action_calls: Mutex::new(None),
         }
     }
 }
@@ -342,24 +356,24 @@ impl ToolbarState {
         Ok(())
     }
 
-    fn set_capability_calls(&self, calls: Arc<CapabilityCallSlot>) -> Result<(), String> {
+    fn set_action_calls(&self, calls: Arc<ActionCallSlot>) -> Result<(), String> {
         let mut current = self
-            .capability_calls
+            .action_calls
             .lock()
-            .map_err(|_| "Quick Bar 在途能力调用状态锁定失败".to_string())?;
+            .map_err(|_| "Quick Bar 在途动作调用状态锁定失败".to_string())?;
         *current = Some(calls);
         Ok(())
     }
 
     pub(crate) fn shutdown(&self) {
-        let capability_calls = self
-            .capability_calls
+        let action_calls = self
+            .action_calls
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
-        if let Some(calls) = capability_calls {
+        if let Some(calls) = action_calls {
             if let Err(error) = calls.cancel_in_flight() {
-                log_window_warning("取消在途能力调用失败", error);
+                log_window_warning("取消在途动作调用失败", error);
             }
         }
         let controller = self
@@ -383,7 +397,7 @@ pub(crate) fn install(
     if state.native_toolbar()?.is_some() {
         return Err("原生浮动条已初始化".to_string());
     }
-    let capability_calls = backend_state.capability_calls();
+    let action_calls = backend_state.action_calls();
     let controller = NativeToolbarController::new(
         Arc::new(LucideAdapter(lucide_icons::LucideIconRasterizer::new())),
         toolbar_event_handler(
@@ -394,7 +408,7 @@ pub(crate) fn install(
         ),
     )?;
     state.set_native_toolbar(Arc::new(controller))?;
-    state.set_capability_calls(capability_calls)?;
+    state.set_action_calls(action_calls)?;
     refresh_cached_buttons(app, state)
 }
 
@@ -403,21 +417,18 @@ pub(crate) fn refresh_cached_buttons(
     app: &tauri::AppHandle,
     state: &ToolbarState,
 ) -> Result<(), String> {
-    let buttons = crate::quick_bar_backend::registry::list(app)?;
-    state.set_cached_buttons(toolbar_buttons_from_registry(buttons))
+    let buttons = crate::quick_bar_backend::action_buttons::list(app)?;
+    state.set_cached_buttons(toolbar_buttons_from_actions(buttons))
 }
 
-fn toolbar_buttons_from_registry(
-    buttons: Vec<crate::quick_bar_backend::registry::RegistryButton>,
+fn toolbar_buttons_from_actions(
+    buttons: Vec<crate::quick_bar_backend::action_buttons::ActionButton>,
 ) -> Vec<ToolbarButtonItem> {
     buttons
         .into_iter()
         .filter(|button| button.enabled != Some(false))
         .map(|button| ToolbarButtonItem {
-            seed: format!(
-                "{}:{}:{}:{}",
-                button.id, button.app_id, button.capability_id, button.title
-            ),
+            seed: crate::quick_bar_backend::action_buttons::icon_seed(&button),
             id: button.id,
             title: button.title,
             icon: button.icon,
@@ -491,13 +502,13 @@ async fn handle_native_toolbar_button_click(
         .ok_or_else(|| "Quick Bar 缺少划词上下文，无法调用能力".to_string())?;
     // 新点击立即取消上一次在途调用，并在结果窗准备期间就持有可取消代次：
     // 用户在准备阶段关闭结果窗时，后续能力请求不得再启动。
-    let CapabilityCall {
+    let ActionCall {
         generation,
         cancel_rx,
-    } = backend_state.begin_capability_call()?;
+    } = backend_state.begin_action_call()?;
     if let Err(error) = show_result_popup(app, state, preferences_state, cached_title.clone()).await
     {
-        let _ = backend_state.finish_capability_call(generation);
+        let _ = backend_state.finish_action_call(generation);
         if let Err(hide_error) = hide_toolbar(state) {
             eprintln!("[quick-bar] {hide_error}");
         }
@@ -508,43 +519,25 @@ async fn handle_native_toolbar_button_click(
     } else {
         cached_title
     };
-    if !backend_state.capability_call_is_current(generation) {
-        backend_state.finish_capability_call(generation)?;
+    if !backend_state.action_call_is_current(generation) {
+        backend_state.finish_action_call(generation)?;
         return Ok(());
     }
 
     let outcome = backend_state
         .execute_toolbar_button_click(app, &button_id, &selected_text, cancel_rx)
         .await;
-    let is_current = backend_state.capability_call_is_current(generation);
-    backend_state.finish_capability_call(generation)?;
+    let is_current = backend_state.action_call_is_current(generation);
+    backend_state.finish_action_call(generation)?;
     if !is_current {
         return Ok(());
     }
     match outcome {
-        Ok(ToolbarButtonClickOutcome::DirectResult { title, text }) => {
-            update_result_payload(app, state, ResultPayload::done(title, text))
+        Ok(ToolbarButtonClickOutcome::DirectResult { title, text, data }) => {
+            update_result_payload(app, state, ResultPayload::done(title, text, data))
         }
-        Ok(ToolbarButtonClickOutcome::LazySelect {
-            title,
-            app: button_app,
-            app_id,
-            capability_id,
-            config_fields,
-        }) => {
-            let config_fields = config_fields.as_array().cloned().unwrap_or_default();
-            update_result_payload(
-                app,
-                state,
-                ResultPayload::selecting(
-                    title,
-                    selected_text,
-                    button_app,
-                    app_id,
-                    capability_id,
-                    config_fields,
-                ),
-            )
+        Ok(ToolbarButtonClickOutcome::PromptRequired(prompt)) => {
+            update_result_payload(app, state, ResultPayload::selecting(prompt))
         }
         Err(error) => update_result_payload(app, state, ResultPayload::error(title, error)),
     }
@@ -738,7 +731,7 @@ pub(crate) fn hide_toolbar(state: &ToolbarState) -> Result<(), String> {
 fn hide_result_popup(app: &tauri::AppHandle) -> Result<(), String> {
     app.state::<Arc<QuickBarBackendState>>()
         .inner()
-        .cancel_in_flight_capability()?;
+        .cancel_in_flight_action()?;
     if let Some(window) = app.get_webview_window(RESULT_LABEL) {
         set_result_visibility(&window, false);
         if let Err(error) = window.set_ignore_cursor_events(true) {
@@ -967,7 +960,7 @@ mod tests {
     use native_toolbar::layout::{self, ToolbarLayout};
 
     use super::*;
-    use crate::quick_bar_backend::registry::{RegistryButton, RegistryButtonMode};
+    use crate::quick_bar_backend::action_buttons::ActionButton;
     use crate::quick_bar_backend::selection_observer::{
         resolve_shortcut_capture, SelectionObserverState,
     };
@@ -1092,34 +1085,36 @@ mod tests {
         }
     }
 
-    fn registry_button(id: &str, title: &str, enabled: Option<bool>) -> RegistryButton {
-        RegistryButton {
+    fn sample_action_button(id: &str, title: &str, enabled: Option<bool>) -> ActionButton {
+        ActionButton {
             id: id.to_string(),
-            app: json!({ "id": "app" }),
             app_id: "app".to_string(),
-            capability_id: "capability".to_string(),
+            app_name: "演示应用".to_string(),
+            protocol: "text-selection.actions".to_string(),
+            version: "1.0.0".to_string(),
+            action_id: "action".to_string(),
+            selection_param: "text".to_string(),
             title: title.to_string(),
             icon: "sparkles".to_string(),
-            mode: RegistryButtonMode::Direct,
-            config: json!({}),
-            config_fields: json!([]),
+            fixed_arguments: json!({}),
+            prompt_parameters: Vec::new(),
             enabled,
             created_at: "2026-01-01T00:00:00Z".to_string(),
         }
     }
 
     #[test]
-    fn registry_buttons_map_to_enabled_toolbar_items() {
-        let items = toolbar_buttons_from_registry(vec![
-            registry_button("btn-a", "翻译", Some(true)),
-            registry_button("btn-b", "停用", Some(false)),
-            registry_button("btn-c", "默认启用", None),
+    fn action_buttons_map_to_enabled_toolbar_items() {
+        let items = toolbar_buttons_from_actions(vec![
+            sample_action_button("btn-a", "翻译", Some(true)),
+            sample_action_button("btn-b", "停用", Some(false)),
+            sample_action_button("btn-c", "默认启用", None),
         ]);
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].id, "btn-a");
         assert_eq!(items[0].title, "翻译");
         assert_eq!(items[0].icon, "sparkles");
-        assert_eq!(items[0].seed, "btn-a:app:capability:翻译");
+        assert_eq!(items[0].seed, "btn-a:app:action:翻译");
         assert_eq!(items[1].id, "btn-c");
     }
 
@@ -1366,10 +1361,10 @@ mod tests {
         assert_eq!(empty_bounds.height, empty_layout.window_height);
         hide_toolbar(&state).expect("隐藏空状态浮动条失败");
 
-        let refreshed = toolbar_buttons_from_registry(vec![
-            registry_button("btn-a", "翻译", Some(true)),
-            registry_button("btn-b", "停用", Some(false)),
-            registry_button("btn-c", "总结", None),
+        let refreshed = toolbar_buttons_from_actions(vec![
+            sample_action_button("btn-a", "翻译", Some(true)),
+            sample_action_button("btn-b", "停用", Some(false)),
+            sample_action_button("btn-c", "总结", None),
         ]);
         assert_eq!(refreshed.len(), 2, "停用按钮必须被过滤");
         show_with_buttons(&state, &capture, refreshed.clone());
