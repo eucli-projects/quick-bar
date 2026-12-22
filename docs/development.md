@@ -63,27 +63,32 @@ pnpm run test:property
 | --- | --- |
 | `node scripts/run-eucli-actions.mjs --list` | 查看全部可用动作名 |
 | `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/4 crate Clippy + 密钥扫描 + 版本一致性 |
-| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、前端、TS 属性、测试数据、4 crate Rust、密钥扫描、localinst） |
+| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、前端、TS 属性、测试数据、4 crate Rust、密钥扫描、`localinst` 与 `ci-route` 自测） |
 | `node scripts/run-eucli-actions.mjs package` | 正式编译并装配 Windows 商店基础成品包（zip） |
-| `node scripts/run-eucli-actions.mjs verify-instances` | 全量实机自隔离验收：双实例自隔离 + 测试数据实机 + 界面直连/属性探索 + 静默桌面实机 |
+| `node scripts/run-eucli-actions.mjs verify-instances` | 默认路由到云端 CI 执行全量实机自隔离验收（未提交/未推送时拦截并提示） |
+| `node scripts/run-eucli-actions.mjs verify-instances-local` | 本机兜底：全量实机自隔离验收（双实例自隔离 + 测试数据实机 + 界面直连/属性探索 + 静默桌面实机） |
 | `node scripts/run-eucli-actions.mjs ci-status` | 查看最近 5 次云端 CI 运行状态（`gh run list --limit 5`） |
 | `node scripts/run-eucli-actions.mjs ci-watch` | 以 30 秒轮询跟踪云端 CI 并透传退出码（`gh run watch --interval 30 --exit-status`） |
 | `eucli-run run quick-bar verify-fast` | 本地快速闭环：静态检查 + TS 属性测试 + 轻量界面直连 |
-| `eucli-run run quick-bar verify-all` | 整仓全量验收：静态 + 全部单测 + 全部实机自隔离验收 |
+| `eucli-run run quick-bar verify-all` | 默认路由到云端 CI 执行整仓全量验收（复用已有结果或按 30 秒间隔接管） |
+| `eucli-run run quick-bar verify-all-local` | 本机兜底：整仓全量验收（`verify-static` → `verify-unit` → `verify-instances-local`） |
 | `eucli-run run quick-bar testdata-list` | 查看测试数据生成器预设与主题清单 |
 
 封装动作映射一览（真实契约以 `eucli-run.json` 为准）：
 
 - `verify-static`：`atom-static-lint` → `atom-secret-scan` → `atom-version-check`；
-- `verify-unit`：`atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-testdata` → `atom-test-rust` → `atom-test-secret-scan` → `atom-test-localinst`；
+- `verify-unit`：`atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-testdata` → `atom-test-rust` → `atom-test-secret-scan` → `atom-test-localinst` → `atom-test-ci-route`；
 - `verify-fast`：`verify-static` → `atom-test-property` → `atom-ui-light`；
 - `verify-ui-fast`：`atom-ui-light` → `atom-ui-property`；
 - `verify-e2e`：`atom-ui-light` → `atom-desktop-silent`；
-- `verify-instances`：`atom-verify-isolation` → `atom-inst-testdata` → `verify-ui-fast` → `atom-desktop-silent`；
-- `verify-all`：`verify-static` → `verify-unit` → `verify-instances`。
+- `verify-instances`：`ci-route`（默认路由至云端 CI）；
+- `verify-instances-local`：`atom-verify-isolation` → `atom-inst-testdata` → `verify-ui-fast` → `atom-desktop-silent`；
+- `verify-all`：`ci-route`（默认路由至云端 CI）；
+- `verify-all-local`：`verify-static` → `verify-unit` → `verify-instances-local`。
 
 测试数据生成器的目录与预设说明见 [.dev-tools/eucli-testdata/README.md](../.dev-tools/eucli-testdata/README.md)，
-端到端验证链路见 [verify-testdata/README.md](../.dev-tools/general-verification-tools/verify-testdata/README.md)。
+端到端验证链路见 [verify-testdata/README.md](../.dev-tools/general-verification-tools/verify-testdata/README.md)，
+默认云端 CI 路由与防递归守卫说明见 [.dev-tools/ci-route/README.md](../.dev-tools/ci-route/README.md)。
 
 工具细节与读写范围见 [.dev-tools/general-verification-tools/README.md](../.dev-tools/general-verification-tools/README.md)。
 
@@ -91,7 +96,7 @@ pnpm run test:property
 
 仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions `windows-latest` 上运行全链路云端验证与打包（直接调用 `node scripts/run-eucli-actions.mjs`）：
 
-- **云端自动执行**：`verify-static`（静态检查、密钥扫描、版本校验）→ `verify-unit`（全量单测、属性测试与 `localinst` 单测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances`（Windows 真机双实例隔离、测试数据实机、无头界面直连/属性探索与静默桌面实机验收）→ 上传 14 天构建产物 `quick-bar-windows`。
+- **云端自动执行**：`verify-static`（静态检查、密钥扫描、版本校验）→ `verify-unit`（全量单测、属性测试、`localinst` 与 `ci-route` 自测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances-local`（`runner.os == 'Windows'`，执行 Windows 真机双实例隔离、测试数据实机、无头界面直连/属性探索与静默桌面实机验收，避免触发 `ci-route` 防递归守卫）→ 上传 14 天构建产物 `quick-bar-windows`。
 
 推荐日常协作流程：
 
