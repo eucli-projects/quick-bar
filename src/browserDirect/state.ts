@@ -21,7 +21,7 @@ import type {
 
 export type BrowserDirectEventListener = (payload: unknown) => void
 
-const DATA_DIR = 'C:/eucli-inst/quick-bar-browser-direct/data'
+const DATA_DIR = 'C:/localinst/quick-bar-browser-direct/data'
 const FIXED_TIME = '2026-01-02T03:04:05.000Z'
 const LAUNCH_INFO: FwLaunchInfo = { launched: false, standalone: true, mode: 'standalone' }
 
