@@ -57,12 +57,19 @@ pnpm run test:property
 `CARGO_TARGET_DIR`）。前置条件：已执行 `pnpm install`，本机有可用的 Edge/Chrome，
 且 `eucli-inst ping` 连通。浏览器路径可用 `QUICK_BAR_CDP_BROWSER` 显式指定。
 
-也可按 `eucli-run.json` 的封装一键执行：
+也可直接通过仓根内置的零依赖动作执行器（与云端 CI 共享同一套 `eucli-run.json` 动作清单）或 `eucli-run` 一键执行：
 
-```powershell
-node scripts/run-eucli-actions.mjs verify-static
-node scripts/run-eucli-actions.mjs verify-unit
-```
+| 命令 | 用途 |
+| --- | --- |
+| `node scripts/run-eucli-actions.mjs --list` | 查看全部可用动作名 |
+| `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/4 crate Clippy + 密钥扫描 + 版本一致性 |
+| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、前端、TS 属性、测试数据、4 crate Rust、密钥扫描） |
+| `node scripts/run-eucli-actions.mjs package` | 正式编译并装配 Windows 商店基础成品包（zip） |
+| `eucli-run run quick-bar verify-fast` | 本地快速闭环：静态检查 + TS 属性测试 + 轻量界面直连 |
+| `eucli-run run quick-bar verify-all` | 本地整仓全量验收：静态 + 全部单测 + 界面探索 + 测试数据实机 + 静默桌面实机 |
+| `eucli-run run quick-bar testdata-list` | 查看测试数据生成器预设与主题清单 |
+
+封装动作映射一览（真实契约以 `eucli-run.json` 为准）：
 
 - `verify-static`：`atom-static-lint` → `atom-secret-scan` → `atom-version-check`；
 - `verify-unit`：`atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-testdata` → `atom-test-rust` → `atom-test-secret-scan`；
@@ -75,6 +82,30 @@ node scripts/run-eucli-actions.mjs verify-unit
 端到端验证链路见 [verify-testdata/README.md](../.dev-tools/general-verification-tools/verify-testdata/README.md)。
 
 工具细节与读写范围见 [.dev-tools/general-verification-tools/README.md](../.dev-tools/general-verification-tools/README.md)。
+
+## Windows 云端 CI 与分支协作流
+
+仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions `windows-latest` 上运行薄外壳云端验证（直接调用 `node scripts/run-eucli-actions.mjs`）：
+
+- **云端自动执行**：`verify-static`（静态检查、密钥扫描、版本校验）→ `verify-unit`（全量单测与属性测试）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包，并上传 14 天构建产物 `quick-bar-windows`）。
+- **暂留本地边界**：依赖 `eucli-inst` 租约的界面与静默实机验收（`verify-ui-fast`、`atom-inst-testdata`、`atom-desktop-silent`）暂维持本地执行，不强塞进云端 CI。
+
+推荐日常协作流程：
+
+```powershell
+# 1. 从最新 main 开独立开发分支（main 保持干净，不直接提交）
+git switch main
+git pull --ff-only
+git switch -c feat/your-feature
+
+# 2. 本地改完后推分支，自动触发云端 Windows CI 全检与打包
+#    推送 feat/**、fix/**、chore/**、ci/** 会自动触发工作流
+git push -u origin feat/your-feature
+gh run watch
+
+# 3. 确认云端全绿后发起 PR 合入 main 并删除分支
+gh pr create --base main --head feat/your-feature
+```
 
 <!-- edm-dep: package.json @ 82cd910e6a52 -->
 <!-- edm-dep: fw-app.json @ 39405ecb91f9 -->

@@ -17,26 +17,28 @@
 
 ## `eucli-run` 封装入口
 
-底层原子统一由仓根 `eucli-run.json` 的 `atom-*` 动作声明，封装层只按动作名串行调用：
+底层原子统一由仓根 `eucli-run.json` 的 `atom-*` 动作声明，封装层均通过 `node scripts/run-eucli-actions.mjs <动作名>` 直接驱动（与 GitHub Actions Windows 云端 CI [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 共享同一入口），也可通过 `eucli-run` 调用：
 
 | 封装 | 串行动作 | 用途 |
 | --- | --- | --- |
-| `verify-static` | `atom-static-lint` → `atom-secret-scan` → `atom-version-check` | 静态检查、密钥扫描与版本一致性 |
-| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-testdata` → `atom-test-rust` → `atom-test-secret-scan` | 构建脚本单测、前端治理契约单测、TS 属性测试、测试数据生成器/验证器单测、4 crate Rust 测试与密钥扫描单测 |
+| `verify-static` | `atom-static-lint` → `atom-secret-scan` → `atom-version-check` | 静态检查、密钥扫描与版本一致性（云端 CI 自动执行） |
+| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-testdata` → `atom-test-rust` → `atom-test-secret-scan` | 构建脚本单测、前端治理契约单测、TS 属性测试、测试数据生成器/验证器单测、4 crate Rust 测试与密钥扫描单测（云端 CI 自动执行） |
 | `verify-fast` | `verify-static` → `atom-test-property` → `atom-ui-light` | 提交前快速门禁：静态检查 + TS 属性测试 + 轻量界面直连 |
-| `verify-ui-fast` | `atom-ui-light` → `atom-ui-property` | 租约内轻量界面直连 + 固定种子 UI 状态机探索 |
-| `verify-e2e` | `atom-ui-light` → `atom-desktop-silent` | 租约内轻量界面直连 + 真实静默桌面双档实机验证 |
+| `verify-ui-fast` | `atom-ui-light` → `atom-ui-property` | 租约内轻量界面直连 + 固定种子 UI 状态机探索（仅本地 `eucli-inst` 租约执行） |
+| `verify-e2e` | `atom-ui-light` → `atom-desktop-silent` | 租约内轻量界面直连 + 真实静默桌面双档实机验证（仅本地 `eucli-inst` 租约执行） |
 | `verify-all` | `verify-static` → `verify-unit` → `verify-ui-fast` → `atom-inst-testdata` → `atom-desktop-silent` | 全量收口：静态、单测、属性测试、界面探索、测试数据实机与静默桌面验证 |
 
 单点能力：`testdata-list` 输出生成器能力清单；`atom-inst-testdata` 执行测试数据端到端验证（`node .dev-tools/general-verification-tools/verify-testdata/run.mjs`）。
 
-在仓库根运行封装：
+在仓库根运行动作执行器或封装：
 
 ```text
-eucli-run run quick-bar verify-static
-eucli-run run quick-bar verify-unit
+node scripts/run-eucli-actions.mjs --list
+node scripts/run-eucli-actions.mjs verify-static
+node scripts/run-eucli-actions.mjs verify-unit
+node scripts/run-eucli-actions.mjs package
 eucli-run run quick-bar verify-fast
 eucli-run run quick-bar verify-all
 ```
 
-也可直接用 `node scripts/run-eucli-actions.mjs` 调用同一套动作，封装统一按动作名串行执行，失败立即透传子进程非零退出码；封装可以嵌套引用其他封装，循环引用会被拒绝。
+封装统一按动作名串行执行，失败立即透传子进程非零退出码；封装可以嵌套引用其他封装，循环引用与超深嵌套会被拒绝。依赖 `eucli-inst` 租约的界面、测试数据实机与静默桌面验证暂维持本地执行，云端 CI 仅执行 `verify-static` → `verify-unit` → `package`。
