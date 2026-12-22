@@ -2,10 +2,7 @@
 
 # verify-ui-property：固定种子 UI 状态机探索
 
-在 `eucli-inst` 隔离租约内启动 Vite 浏览器直连服务（`launch/eucli-inst-ui.toml`
-托管 `scripts/dev-web-harness.mjs`），再用无头 Edge/Chrome 经原生 CDP 执行固定种子的
-界面动作序列。前半段是覆盖计划，后半段由 `mulberry32(seed)` 驱动随机探索；同一种子
-在任何机器上都生成同一条动作序列。
+在仓内 `localinst` 自隔离会话内启动 Vite 浏览器直连服务（`scripts/dev-web-harness.mjs`），再用无头 Edge/Chrome 经原生 CDP 执行固定种子的界面动作序列。前半段是覆盖计划，后半段由 `mulberry32(seed)` 驱动随机探索；同一种子在任何机器上都生成同一条动作序列。
 
 ## 用法
 
@@ -22,9 +19,7 @@ node .dev-tools/general-verification-tools/verify-ui-property/run.mjs --seed 202
 | `--steps <整数>` | `30` | 动作步数（1-200）；前 19 步为覆盖计划，其余为随机探索 |
 | `-h, --help` | - | 显示帮助 |
 
-前置条件与 `verify-ui-light` 一致：已执行 `pnpm install`；本机 `eucli-inst-server`
-正在运行且 `eucli-inst ping` 连通；本机有可用的 Edge/Chrome（也可用
-`QUICK_BAR_CDP_BROWSER` 指定）。
+前置条件与 `verify-ui-light` 一致：已执行 `pnpm install`；本机有可用的 Edge/Chrome（也可用 `QUICK_BAR_CDP_BROWSER` 指定）。
 
 ## 覆盖范围
 
@@ -37,8 +32,7 @@ node .dev-tools/general-verification-tools/verify-ui-property/run.mjs --seed 202
 - 已注册按钮管理的启停与删除；
 - `?view=result` 结果弹窗：内容、复制（含剪贴板快照）、关闭后返回主界面。
 
-随机探索在覆盖计划之后继续从同一动作池抽取：页面切换、设置页签、偏好切换、
-图标检索、能力注册、按钮启停/删除与结果弹窗探查。
+随机探索在覆盖计划之后继续从同一动作池抽取：页面切换、设置页签、偏好切换、图标检索、能力注册、按钮启停/删除与结果弹窗探查。
 
 ## 每步断言
 
@@ -48,8 +42,6 @@ node .dev-tools/general-verification-tools/verify-ui-property/run.mjs --seed 202
 
 ## 隔离与证据
 
-- 端口、临时目录、Vite 预构建缓存与浏览器 profile 全部来自本次租约；
-- 运行前后对比 Git 工作区，源码树零改动；
-- 收尾核验本次 `leaseId` 已释放、租约端口已关闭，不触碰其它并发租约；
-- 证据写入本次租约的证据目录 `ui-property-report.json`，包含种子、实际动作序列、
-  覆盖完成情况与全部诊断信息。
+- 回环端口、临时目录、Vite 预构建缓存与浏览器 profile 全部由 `localinst` 自隔离会话分配；
+- 结束后核验端口已关闭、哨兵主目录全空、源码工作区零改动；
+- 证据写入会话证据目录 `ui-property-report.json`（包含种子、实际动作序列、覆盖完成情况与全部诊断信息，失败时保留排查）。

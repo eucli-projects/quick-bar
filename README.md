@@ -12,18 +12,17 @@ Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 +
 | --- | --- | --- |
 | [文档总索引](docs/README.md) | 专题文档入口（本地开发、构建与测试验证） | 准备本地启动、构建、打包或跑测试时 |
 | [开发配置 (`dev/`)](dev/README.md) | 本机编译产物与发版包输出目录覆盖规则 | 需要把构建/打包输出改到自定义目录时 |
-| [启动配置 (`launch/`)](launch/README.md) | 多实例隔离标识、数据目录与开发服务器端口配置 | 本机多分支或同时运行多份实例时 |
-| [开发工具 (`.dev-tools/`)](.dev-tools/README.md) | 静态检查、静态密钥扫描等验证原子与分支适配器配置 | 执行验证门禁或调整开分支自动生成规则时 |
+| [启动配置 (`launch/`)](launch/README.md) | 多实例自隔离参数（CLI > Env > launch.local.json）、数据目录独占锁与开发服务器端口配置 | 本机多分支或同时运行多份实例时 |
+| [开发工具 (`.dev-tools/`)](.dev-tools/README.md) | 仓内 `localinst` 自隔离底座、静态检查、密钥扫描、实机隔离与界面验证原子及分支适配器配置 | 执行验证门禁或调整开分支自动生成规则时 |
 
 ## 质量门禁
 
 ```powershell
-node scripts/run-eucli-actions.mjs verify-static   # 静态检查 + 密钥扫描 + 版本一致性
-node scripts/run-eucli-actions.mjs verify-unit     # 单测 + TS 属性测试 + 测试数据生成器/验证器单测 + 4 crate Rust 测试 + 密钥扫描单测
-node scripts/run-eucli-actions.mjs verify-fast     # 提交流水线：静态检查 + TS 属性测试 + 轻量界面直连
-node scripts/run-eucli-actions.mjs verify-ui-fast  # 租约内轻量界面直连 + 固定种子 UI 状态机探索
-node scripts/run-eucli-actions.mjs verify-e2e      # 租约内轻量界面直连 + 真实静默桌面实机验证
-node scripts/run-eucli-actions.mjs verify-all      # 全量收口：静态/单测/界面/测试数据实机/静默桌面
+node scripts/run-eucli-actions.mjs verify-static     # 静态检查 + 密钥扫描 + 版本一致性
+node scripts/run-eucli-actions.mjs verify-unit       # 单测 + TS 属性测试 + 测试数据/Rust/密钥扫描/localinst 单测
+node scripts/run-eucli-actions.mjs verify-instances  # Windows 真机双实例隔离 + 测试数据实机 + 界面直连/属性探索 + 静默桌面实机
+node scripts/run-eucli-actions.mjs verify-fast       # 提交流水线：静态检查 + TS 属性测试 + 轻量界面直连
+node scripts/run-eucli-actions.mjs verify-all        # 全量收口：verify-static -> verify-unit -> verify-instances
 ```
 
 命令与原子说明见 [通用验证原子](.dev-tools/general-verification-tools/README.md)。

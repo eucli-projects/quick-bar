@@ -17,7 +17,7 @@ export const DATA_VERSION = 1
 /** 固定基础时间戳：所有固化样本据此推导，保证同参数字节级确定性。 */
 export const BASE_TIMESTAMP = '2026-01-01T00:00:00Z'
 
-/** 隔离验证专用快捷键：与 launch/eucli-inst-desktop.toml 的静默档保持一致。 */
+/** 隔离验证专用快捷键：与静默桌面验证档保持一致，避免抢占宿主机热键。 */
 export const ISOLATED_SHORTCUT = 'Control+Alt+Shift+F12'
 
 /** 默认参数：与阶段三属性测试保持同一种子，便于互相复现。 */

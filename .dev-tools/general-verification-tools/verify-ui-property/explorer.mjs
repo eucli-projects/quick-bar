@@ -1,7 +1,7 @@
 /**
  * verify-ui-property 的界面状态机：选择器、健康断言、覆盖计划与动作实现。
  *
- * 由 run.mjs 在 eucli-inst 租约内调用；纯 Node ESM，零第三方依赖。
+ * 由 run.mjs 在仓内 localinst 自隔离会话内调用；纯 Node ESM，零第三方依赖。
  */
 import {
   clickByAriaLabel,

@@ -3,6 +3,7 @@
 mod app_layout;
 mod control_server;
 mod data_dir;
+mod data_dir_lock;
 mod fw_window;
 mod launch_config;
 mod native_dialog;
@@ -122,6 +123,20 @@ fn main() {
         }
     };
     let desktop_identifier = launch.desktop_identifier(desktop_identifier());
+    if single_instance::forward_to_existing_instance(&fw_args, &desktop_identifier) {
+        return;
+    }
+    let instance_root = match launch.instance_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("[quick-bar] {error}");
+            std::process::exit(1);
+        }
+    };
+    if let Err(error) = data_dir_lock::acquire(&instance_root) {
+        eprintln!("[quick-bar] {error}");
+        std::process::exit(1);
+    }
     let webview_data_dir = match launch.prepare_webview_data_dir() {
         Ok(dir) => dir,
         Err(error) => {
@@ -129,9 +144,6 @@ fn main() {
             std::process::exit(1);
         }
     };
-    if single_instance::forward_to_existing_instance(&fw_args, &desktop_identifier) {
-        return;
-    }
 
     #[cfg(debug_assertions)]
     let context = tauri::generate_context!("tauri.conf.dev.json");
@@ -194,7 +206,11 @@ fn main() {
             fw_launch_info,
         ])
         .setup(move |app| {
-            fw_window::create_main_window(app.handle(), Some(&webview_data_dir))?;
+            fw_window::create_main_window(
+                app.handle(),
+                Some(&webview_data_dir),
+                launch.cdp_port(),
+            )?;
             let window = app
                 .get_webview_window("main")
                 .expect("main window not found");
@@ -256,12 +272,14 @@ fn main() {
                 backend_state_setup,
                 result_window_preferences_state_setup.clone(),
             )?;
-            quick_bar_backend::selection_observer::install(
-                app.handle().clone(),
-                selection_observer_state_setup.clone(),
-                toolbar_state_setup.clone(),
-                display_mode_state_setup.clone(),
-            );
+            if !launch.disable_selection_hook() {
+                quick_bar_backend::selection_observer::install(
+                    app.handle().clone(),
+                    selection_observer_state_setup.clone(),
+                    toolbar_state_setup.clone(),
+                    display_mode_state_setup.clone(),
+                );
+            }
             shortcut::install(
                 app.handle(),
                 &shortcut_state_setup,

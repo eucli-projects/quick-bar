@@ -93,7 +93,19 @@ pub(crate) fn install(
     toolbar_state: Arc<ToolbarState>,
     selection_observer_state: Arc<SelectionObserverState>,
 ) -> Result<(), String> {
-    let shortcut = load_shortcut(app)?;
+    let resolved = resolve_initial_shortcut(
+        crate::launch_config::current().shortcut_override(),
+        crate::launch_config::current().instance().is_some(),
+        || load_configured_shortcut(app),
+    )?;
+    let Some(shortcut) = resolved else {
+        state.set_status(ShortcutStatus {
+            shortcut: String::new(),
+            enabled: false,
+            error: None,
+        })?;
+        return Ok(());
+    };
     if let Err(error) = register_initial_shortcut(
         app,
         state,
@@ -108,6 +120,27 @@ pub(crate) fn install(
         })?;
     }
     Ok(())
+}
+
+fn resolve_initial_shortcut(
+    launch_override: Option<&crate::launch_config::ShortcutOverride>,
+    is_named_instance: bool,
+    load_from_config: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<Option<String>, String> {
+    if let Some(override_value) = launch_override {
+        return Ok(match override_value {
+            crate::launch_config::ShortcutOverride::Disabled => None,
+            crate::launch_config::ShortcutOverride::Combo(combo) => Some(combo.clone()),
+        });
+    }
+    if let Some(configured) = load_from_config()? {
+        return Ok(Some(configured));
+    }
+    if is_named_instance {
+        // 具名隔离实例在未显式指定快捷键且无本地配置时，不自动抢占宿主机默认全局热键。
+        return Ok(None);
+    }
+    Ok(Some(DEFAULT_SHORTCUT.to_string()))
 }
 
 fn register_initial_shortcut(
@@ -220,7 +253,7 @@ fn shortcut_handler(
     }
 }
 
-fn parse_shortcut(raw: &str) -> Result<(Shortcut, String), String> {
+pub(crate) fn parse_shortcut(raw: &str) -> Result<(Shortcut, String), String> {
     let value = raw.trim();
     if value.is_empty() {
         return Err("快捷键不能为空".to_string());
@@ -241,10 +274,10 @@ fn contains_modifier(value: &str) -> bool {
     })
 }
 
-fn load_shortcut(app: &tauri::AppHandle) -> Result<String, String> {
+fn load_configured_shortcut(app: &tauri::AppHandle) -> Result<Option<String>, String> {
     let path = config_path(app)?;
     if !path.is_file() {
-        return Ok(DEFAULT_SHORTCUT.to_string());
+        return Ok(None);
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("读取快捷键配置失败: {e}"))?;
     let config = serde_json::from_str::<ShortcutConfig>(&text)
@@ -252,8 +285,7 @@ fn load_shortcut(app: &tauri::AppHandle) -> Result<String, String> {
     Ok(config
         .shortcut
         .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| DEFAULT_SHORTCUT.to_string()))
+        .filter(|value| !value.is_empty()))
 }
 
 fn save_shortcut(app: &tauri::AppHandle, shortcut: &str) -> Result<(), String> {
@@ -276,7 +308,8 @@ fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 mod tests {
     use proptest::prelude::*;
 
-    use super::parse_shortcut;
+    use super::{parse_shortcut, resolve_initial_shortcut, DEFAULT_SHORTCUT};
+    use crate::launch_config::ShortcutOverride;
 
     fn key_part_strategy() -> impl Strategy<Value = &'static str> {
         prop::sample::select(vec![
@@ -301,6 +334,41 @@ mod tests {
     #[test]
     fn rejects_shortcut_without_modifier() {
         assert!(parse_shortcut("Q").is_err());
+    }
+
+    #[test]
+    fn resolves_initial_shortcut_with_isolation_and_overrides() {
+        assert_eq!(
+            resolve_initial_shortcut(None, false, || Ok(None)).unwrap(),
+            Some(DEFAULT_SHORTCUT.to_string())
+        );
+        assert_eq!(
+            resolve_initial_shortcut(None, true, || Ok(None)).unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_initial_shortcut(None, true, || Ok(Some("Control+Alt+Shift+F12".to_string())))
+                .unwrap(),
+            Some("Control+Alt+Shift+F12".to_string())
+        );
+        assert_eq!(
+            resolve_initial_shortcut(
+                Some(&ShortcutOverride::Disabled),
+                false,
+                || Ok(Some("Control+Alt+Shift+F12".to_string())),
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_initial_shortcut(
+                Some(&ShortcutOverride::Combo("Control+Alt+Shift+F11".to_string())),
+                true,
+                || Ok(Some("Control+Alt+Shift+F12".to_string())),
+            )
+            .unwrap(),
+            Some("Control+Alt+Shift+F11".to_string())
+        );
     }
 
     proptest! {

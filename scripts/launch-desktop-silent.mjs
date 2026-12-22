@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 /**
- * 真实静默桌面档的租约内启动器。
+ * 真实静默桌面档的自隔离启动器。
  *
- * 由 `launch/eucli-inst-desktop.toml` 作为受管进程拉起。职责范围：
- *   1. 把已编译好的 quick-bar.exe 复制到租约临时目录的 app/ 下，
+ * 由仓内 `localinst` 验证器作为受管进程拉起。职责范围：
+ *   1. 把已编译好的 quick-bar.exe 复制到会话临时目录的 app/ 下，
  *      确保宿主进程绝不从源码仓路径启动；
- *   2. 在同目录写租约专属 launch.local.json，把实例名与数据目录钉死；
- *   3. 预先写入隔离配置（显示时机 shortcut、非冲突快捷键），保证绝不抢占宿主机热键；
- *      若调用方设置 QUICK_BAR_TESTDATA_SEED_DIR，则在拉起应用前把种子目录的
- *      data/ 与 config/ 合并进租约数据目录（测试数据验证专用，默认不启用）；
- *   4. 以 `--fw-launched --fw-action hide` 静默启动，并把 WebView2 调试端口、
- *      AppData 重定向与污染探针全部限制在租约目录内；
- *   5. 捕获 stdout 的 `fw-app-control-ready`，把控制端点落盘到租约临时目录；
- *   6. 收到结束信号时先尝试 `POST /control {"action":"close"}` 优雅关闭，
+ *   2. 预先写入隔离配置（显示时机 shortcut、非冲突快捷键），保证绝不抢占宿主机热键；
+ *      若调用方传入 --seed-dir / QUICK_BAR_TESTDATA_SEED_DIR，则在拉起应用前把种子目录的
+ *      data/ 与 config/ 合并进隔离数据目录（测试数据验证专用，默认不启用）；
+ *   3. 通过一等参数 `--instance`、`--data-dir`、`--cdp-port`（以及 `--fw-launched --fw-action hide`）
+ *      静默启动，不依赖 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 环境变量（兼容 Windows 提权 CI），
+ *      并注入毒化 `WEBVIEW2_USER_DATA_FOLDER` 以核验宿主启动自清理；
+ *   4. 捕获 stdout 的 `fw-app-control-ready`，把控制端点落盘到会话临时目录；
+ *   5. 收到结束信号时先尝试 `POST /control {"action":"close"}` 优雅关闭，
  *      超时再清理进程树。
  *
  * 纯 Node ESM，零第三方依赖。
@@ -21,11 +21,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { spawn, spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 
-const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const APP_EXE = 'quick-bar.exe'
-const LAUNCH_CONFIG_FILE = 'launch.local.json'
 const LAUNCH_INFO_FILE = 'launch-info.json'
 const DISPLAY_MODE_FILE = 'quick-bar-display-mode.json'
 const SHORTCUT_FILE = 'quick-bar-shortcut.json'
@@ -42,23 +39,58 @@ class LauncherError extends Error {
   }
 }
 
-function requireEnv(name) {
-  const value = String(process.env[name] || '').trim()
-  if (!value) throw new LauncherError(`缺少环境变量 ${name}`)
+function parseArgs(argv) {
+  const out = {
+    binary: '',
+    instance: '',
+    dataDir: '',
+    tempDir: '',
+    cdpPort: '',
+    seedDir: '',
+    disableSelectionHook: null,
+  }
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i]
+    const nextValue = flag => {
+      const value = argv[++i]
+      if (value === undefined) throw new LauncherError(`参数 ${flag} 缺少取值`)
+      return String(value).trim()
+    }
+    if (token === '--binary') out.binary = nextValue(token)
+    else if (token.startsWith('--binary=')) out.binary = token.slice('--binary='.length).trim()
+    else if (token === '--instance') out.instance = nextValue(token)
+    else if (token.startsWith('--instance=')) out.instance = token.slice('--instance='.length).trim()
+    else if (token === '--data-dir') out.dataDir = nextValue(token)
+    else if (token.startsWith('--data-dir=')) out.dataDir = token.slice('--data-dir='.length).trim()
+    else if (token === '--temp-dir') out.tempDir = nextValue(token)
+    else if (token.startsWith('--temp-dir=')) out.tempDir = token.slice('--temp-dir='.length).trim()
+    else if (token === '--cdp-port') out.cdpPort = nextValue(token)
+    else if (token.startsWith('--cdp-port=')) out.cdpPort = token.slice('--cdp-port='.length).trim()
+    else if (token === '--seed-dir') out.seedDir = nextValue(token)
+    else if (token.startsWith('--seed-dir=')) out.seedDir = token.slice('--seed-dir='.length).trim()
+    else if (token === '--disable-selection-hook') out.disableSelectionHook = true
+    else throw new LauncherError(`未知参数：${token}`)
+  }
+  return out
+}
+
+function requireValue(cliValue, envName) {
+  const value = cliValue || String(process.env[envName] || '').trim()
+  if (!value) throw new LauncherError(`缺少参数或环境变量 ${envName}`)
   return value
 }
 
-function readPort(name) {
-  const raw = requireEnv(name)
+function readPort(cliValue, envName) {
+  const raw = requireValue(cliValue, envName)
   const port = Number(raw)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new LauncherError(`${name} 不是合法端口：${raw}`)
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+    throw new LauncherError(`${envName} 不是合法端口（1024-65535）：${raw}`)
   }
   return port
 }
 
-function resolveDir(name) {
-  const dir = path.resolve(requireEnv(name))
+function resolveDir(cliValue, envName) {
+  const dir = path.resolve(requireValue(cliValue, envName))
   fs.mkdirSync(dir, { recursive: true })
   return dir
 }
@@ -66,14 +98,6 @@ function resolveDir(name) {
 function writeJson(filePath, value) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
   fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
-}
-
-function withCdpPort(existing, port) {
-  const tokens = String(existing || '')
-    .split(/\s+/)
-    .filter(token => token && !token.startsWith('--remote-debugging-port='))
-  tokens.push(`--remote-debugging-port=${port}`)
-  return tokens.join(' ')
 }
 
 function writeIsolatedConfig(configDir) {
@@ -86,9 +110,8 @@ function writeIsolatedConfig(configDir) {
 }
 
 /**
- * 可选测试数据种子：验证器设置 QUICK_BAR_TESTDATA_SEED_DIR 后，启动器在
- * 写好隔离配置之后、拉起应用之前，把种子目录的 data/ 与 config/ 合并进租约数据目录。
- * 只在显式设置时生效；日常启动与 verify-desktop-silent 完全不受影响。
+ * 可选测试数据种子：验证器传入 --seed-dir 或设置 QUICK_BAR_TESTDATA_SEED_DIR 后，
+ * 启动器在写好隔离配置之后、拉起应用之前，把种子目录的 data/ 与 config/ 合并进隔离数据目录。
  */
 function applyTestdataSeed(seedDir, dataDir) {
   const resolvedSeed = path.resolve(seedDir)
@@ -172,28 +195,31 @@ function terminateProcessTree(pid) {
 }
 
 async function main() {
-  const sourceBinary = requireEnv('QUICK_BAR_DESKTOP_BINARY')
+  const args = parseArgs(process.argv.slice(2))
+  const sourceBinary = path.resolve(requireValue(args.binary, 'QUICK_BAR_DESKTOP_BINARY'))
   if (!fs.existsSync(sourceBinary)) throw new LauncherError(`桌面二进制不存在：${sourceBinary}`)
-  const instance = requireEnv('EUCLI_INST_INSTANCE')
-  const dataDir = resolveDir('EUCLI_INST_DATA_DIR')
-  const tempDir = resolveDir('EUCLI_INST_TEMP_DIR')
-  const cdpPort = readPort('EUCLI_INST_PORT_CDP')
+  const instance = requireValue(args.instance, 'QUICK_BAR_INSTANCE')
+  const dataDir = resolveDir(args.dataDir, 'QUICK_BAR_DATA_DIR')
+  const tempDir = resolveDir(args.tempDir, 'QUICK_BAR_TEMP_DIR')
+  const cdpPort = readPort(args.cdpPort, 'QUICK_BAR_CDP_PORT')
+  const disableSelectionHook =
+    args.disableSelectionHook ??
+    ['1', 'true', 'yes'].includes(String(process.env.QUICK_BAR_DISABLE_SELECTION_HOOK || '').trim().toLowerCase())
 
   const appDir = path.join(tempDir, 'app')
   fs.mkdirSync(appDir, { recursive: true })
   const appBinary = path.join(appDir, APP_EXE)
   fs.copyFileSync(sourceBinary, appBinary)
-  writeJson(path.join(appDir, LAUNCH_CONFIG_FILE), { instance, dataDir })
+  const sourceAssets = path.join(path.dirname(sourceBinary), 'assets')
+  if (fs.existsSync(sourceAssets) && fs.statSync(sourceAssets).isDirectory()) {
+    fs.cpSync(sourceAssets, path.join(appDir, 'assets'), { recursive: true, force: true })
+  }
+
   writeIsolatedConfig(path.join(dataDir, 'config'))
-  const seedDirRaw = String(process.env[TESTDATA_SEED_ENV] || '').trim()
+  const seedDirRaw = args.seedDir || String(process.env[TESTDATA_SEED_ENV] || '').trim()
   const seedDir = seedDirRaw ? path.resolve(seedDirRaw) : null
   const seeded = seedDir ? applyTestdataSeed(seedDir, dataDir) : []
 
-  // LOCALAPPDATA 是单实例状态目录的直接环境变量来源：重定向后该状态落在租约内，
-  // 绝不写宿主机用户目录。（Tauri 的已知文件夹解析不读环境变量，配置隔离另由
-  // dataDir 覆盖与单元测试保证。）
-  const localAppDataDir = path.join(tempDir, 'host-env', 'localappdata')
-  fs.mkdirSync(localAppDataDir, { recursive: true })
   const poisonWebviewDir = path.join(tempDir, 'poison-webview2-env')
   fs.rmSync(poisonWebviewDir, { recursive: true, force: true })
 
@@ -201,17 +227,28 @@ async function main() {
   let launchInfo = null
   let stopping = false
 
-  const child = spawn(appBinary, ['--fw-launched', '--fw-action', 'hide'], {
+  const childEnv = {
+    ...process.env,
+    WEBVIEW2_USER_DATA_FOLDER: poisonWebviewDir,
+  }
+  delete childEnv.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+
+  const childArgs = [
+    '--instance',
+    instance,
+    '--data-dir',
+    dataDir,
+    '--cdp-port',
+    String(cdpPort),
+    ...(disableSelectionHook ? ['--disable-selection-hook'] : []),
+    '--fw-launched',
+    '--fw-action',
+    'hide',
+  ]
+
+  const child = spawn(appBinary, childArgs, {
     cwd: appDir,
-    env: {
-      ...process.env,
-      LOCALAPPDATA: localAppDataDir,
-      WEBVIEW2_USER_DATA_FOLDER: poisonWebviewDir,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: withCdpPort(
-        process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,
-        cdpPort,
-      ),
-    },
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   })
@@ -236,7 +273,6 @@ async function main() {
       sourceBinary,
       dataDir,
       tempDir,
-      localAppDataDir,
       poisonWebviewDir,
       seedDir,
       seeded,

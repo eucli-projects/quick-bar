@@ -1,16 +1,14 @@
 #!/usr/bin/env node
 /**
- * verify-testdata：测试数据端到端验证原子。
+ * verify-testdata：基于仓内 `localinst` 自隔离会话的测试数据端到端验证原子。
  *
- * 外层（默认）：
- *   1. 按需构建前端产物与 release `quick-bar.exe`；
+ * 流程：
+ *   1. 复用已装配桌面包或按需构建前端产物与 release `quick-bar.exe`；
  *   2. 在系统临时目录完成生成器契约自检（清单、4 预设、确定性、防重追加、
  *      陌生目录拒收与全部非法路径退出码 2）；
- *   3. 以 `eucli-inst run --manifest launch/eucli-inst-desktop.toml` 跑两次隔离租约：
+ *   3. 在两次独立 `localinst` 自隔离会话中运行真实静默桌面：
  *      showcase（真实静默桌面装载核验）与 faults（损坏偏好降级 + 损坏 registry 报错）；
- *   4. 核验冻结样本 SHA256 零篡改、健康 showcase 完好、源码工作区前后一致。
- *
- * 内层（--managed）：由租约清单托管，按 QUICK_BAR_VERIFY_MODE 执行专项核验。
+ *   4. 核验冻结样本 SHA256 零篡改、健康 showcase 完好、端口关闭、哨兵主目录全空与源码工作区不变。
  *
  * 纯 Node ESM，零第三方依赖。
  */
@@ -33,9 +31,8 @@ import {
 } from '../lib/runtime.mjs'
 import { assembleFaultSeed } from './lib/fault-seed.mjs'
 import { runGeneratorChecks } from './lib/generator-checks.mjs'
-import { MANAGED_FLAG, RESULT_FILE_MARKER } from './lib/lease-context.mjs'
-import { runManagedLease } from './lib/lease-run.mjs'
-import { verifyInsideLease } from './lib/managed-verify.mjs'
+import { RESULT_FILE_MARKER } from './lib/session-context.mjs'
+import { runIsolatedTestdataSession } from './lib/session-run.mjs'
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
 const USAGE = `用法：node .dev-tools/general-verification-tools/verify-testdata/run.mjs [选项]
@@ -46,10 +43,10 @@ const USAGE = `用法：node .dev-tools/general-verification-tools/verify-testda
 
 流程：
   1. 系统临时目录内自检生成器（清单 / 4 预设 / 确定性 / 防重追加 / 安全重置 / 非法路径）；
-  2. eucli-inst 桌面租约内灌入 showcase，核验后台 registry.list、按钮管理页 DOM、
+  2. localinst 自隔离桌面会话内灌入 showcase，核验后台 registry.list、按钮管理页 DOM、
      设置页结果窗偏好与隔离数据目录，要求 0 可见窗口、0 console.error、0 pageerror；
-  3. 第二个隔离租约灌入 faults，核验损坏偏好安全降级、损坏 registry.json 明确报错且原样保留；
-  4. 核验冻结样本 SHA256 零篡改、租约释放、端口关闭与源码树零污染。
+  3. 第二个自隔离会话灌入 faults，核验损坏偏好安全降级、损坏 registry.json 明确报错且原样保留；
+  4. 核验冻结样本 SHA256 零篡改、端口关闭、哨兵主目录全空与源码树零污染。
 
 退出码：全部通过 0，验证失败 1，参数或环境错误 2。`
 
@@ -88,7 +85,7 @@ function ensureBinary(root, { skipBuild }) {
   if (!isFile(paths.binaryPath)) {
     throw new VerificationError(`--skip-build 但缺少桌面二进制：${paths.binaryPath}`)
   }
-  if (!isFile(paths.distIndex)) {
+  if (!paths.appDir && !isFile(paths.distIndex)) {
     throw new VerificationError(`--skip-build 但缺少前端产物：${paths.distIndex}`)
   }
   return paths
@@ -154,9 +151,8 @@ async function runOuter(options) {
       targetDir: path.join(tempRoot, 'faults-live'),
     })
 
-    summary.showcase = await runManagedLease({
+    summary.showcase = await runIsolatedTestdataSession({
       repoRoot: root,
-      scriptPath: SCRIPT_PATH,
       appBinary: binaries.binaryPath,
       mode: 'showcase',
       seedDir: summary.generator.showcaseDir,
@@ -164,9 +160,8 @@ async function runOuter(options) {
     })
     log('showcase 实机装载验证通过')
 
-    summary.faults = await runManagedLease({
+    summary.faults = await runIsolatedTestdataSession({
       repoRoot: root,
-      scriptPath: SCRIPT_PATH,
       appBinary: binaries.binaryPath,
       mode: 'faults',
       seedDir: faultSeed.seedDir,
@@ -205,7 +200,7 @@ async function runOuter(options) {
       : null,
     showcase: summary.showcase
       ? {
-          leaseId: summary.showcase.leaseId,
+          sessionId: summary.showcase.sessionId,
           cdpPort: summary.showcase.cdpPort,
           checks: summary.showcase.checks,
           evidencePath: summary.showcase.evidencePath ?? null,
@@ -213,7 +208,7 @@ async function runOuter(options) {
       : null,
     faults: summary.faults
       ? {
-          leaseId: summary.faults.leaseId,
+          sessionId: summary.faults.sessionId,
           cdpPort: summary.faults.cdpPort,
           checks: summary.faults.checks,
           evidencePath: summary.faults.evidencePath ?? null,
@@ -235,11 +230,6 @@ async function runOuter(options) {
 }
 
 async function main() {
-  if (process.argv.includes(MANAGED_FLAG)) {
-    await verifyInsideLease(Date.now())
-    return
-  }
-
   let options
   try {
     options = parseArgs(process.argv.slice(2))

@@ -117,7 +117,7 @@ export async function verifyShowcase({ connection, context, checks, pass }) {
   if (!shortcutStatus?.enabled || !isIsolatedShortcut(shortcutStatus.shortcut, ISOLATED_SHORTCUT_PARTS)) {
     throw new VerificationError(`隔离快捷键未启用：${JSON.stringify(shortcutStatus)}`)
   }
-  checks.push({ name: '结果窗偏好与隔离快捷键从 lease config 读回', ok: true })
+  checks.push({ name: '结果窗偏好与隔离快捷键从隔离 config 读回', ok: true })
   pass(
     'settings preferences',
     `display=${expected.resultWindow.displayMode}/${expected.resultWindow.closeMode} toolbar=${expected.displayMode}`,
