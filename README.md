@@ -18,11 +18,13 @@ Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 +
 ## 质量门禁
 
 ```powershell
-node scripts/run-eucli-actions.mjs verify-static     # 静态检查 + 密钥扫描 + 版本一致性
-node scripts/run-eucli-actions.mjs verify-unit       # 单测 + TS 属性测试 + 测试数据/Rust/密钥扫描/localinst 单测
-node scripts/run-eucli-actions.mjs verify-instances  # Windows 真机双实例隔离 + 测试数据实机 + 界面直连/属性探索 + 静默桌面实机
-node scripts/run-eucli-actions.mjs verify-fast       # 提交流水线：静态检查 + TS 属性测试 + 轻量界面直连
-node scripts/run-eucli-actions.mjs verify-all        # 全量收口：verify-static -> verify-unit -> verify-instances
+node scripts/run-eucli-actions.mjs verify-static           # 静态检查 + 密钥扫描 + 版本一致性
+node scripts/run-eucli-actions.mjs verify-unit             # 单测 + TS 属性测试 + 测试数据/Rust/密钥扫描/localinst/ci-route 单测
+node scripts/run-eucli-actions.mjs verify-instances        # 默认路由到云端 CI 执行全量真机实例验收
+node scripts/run-eucli-actions.mjs verify-instances-local  # 本机兜底：Windows 真机双实例隔离 + 测试数据实机 + 界面直连/属性探索 + 静默桌面实机
+node scripts/run-eucli-actions.mjs verify-fast             # 提交流水线：静态检查 + TS 属性测试 + 轻量界面直连
+node scripts/run-eucli-actions.mjs verify-all              # 默认路由到云端 CI 执行整仓全量验收
+node scripts/run-eucli-actions.mjs verify-all-local        # 本机兜底：verify-static -> verify-unit -> verify-instances-local
 ```
 
 命令与原子说明见 [通用验证原子](.dev-tools/general-verification-tools/README.md)。

@@ -23,8 +23,9 @@
     "atom-test-rust": "node .dev-tools/general-verification-tools/verify-static-lint/run.mjs --rust-test",
     "atom-test-secret-scan": "node --test \".dev-tools/general-verification-tools/verify-secret-scan/**/*.test.mjs\"",
     "atom-test-localinst": "node --test \".dev-tools/common/localinst/**/*.test.mjs\" \".dev-tools/general-verification-tools/verify-isolation/**/*.test.mjs\"",
+    "atom-test-ci-route": "node --test \".dev-tools/ci-route/**/*.test.mjs\"",
     "verify-static": "node scripts/run-eucli-actions.mjs atom-static-lint atom-secret-scan atom-version-check",
-    "verify-unit": "node scripts/run-eucli-actions.mjs atom-test-build atom-test-unit atom-test-property atom-test-testdata atom-test-rust atom-test-secret-scan atom-test-localinst",
+    "verify-unit": "node scripts/run-eucli-actions.mjs atom-test-build atom-test-unit atom-test-property atom-test-testdata atom-test-rust atom-test-secret-scan atom-test-localinst atom-test-ci-route",
     "atom-verify-isolation": "node .dev-tools/general-verification-tools/verify-isolation/run.mjs",
     "atom-ui-light": "node .dev-tools/general-verification-tools/verify-ui-light/run.mjs",
     "atom-ui-property": "node .dev-tools/general-verification-tools/verify-ui-property/run.mjs",
@@ -33,8 +34,10 @@
     "verify-fast": "node scripts/run-eucli-actions.mjs verify-static atom-test-property atom-ui-light",
     "verify-ui-fast": "node scripts/run-eucli-actions.mjs atom-ui-light atom-ui-property",
     "verify-e2e": "node scripts/run-eucli-actions.mjs atom-ui-light atom-desktop-silent",
-    "verify-instances": "node scripts/run-eucli-actions.mjs atom-verify-isolation atom-inst-testdata verify-ui-fast atom-desktop-silent",
-    "verify-all": "node scripts/run-eucli-actions.mjs verify-static verify-unit verify-instances",
+    "verify-instances": "node .dev-tools/ci-route/run.mjs -action verify-instances -local-action verify-instances-local",
+    "verify-instances-local": "node scripts/run-eucli-actions.mjs atom-verify-isolation atom-inst-testdata verify-ui-fast atom-desktop-silent",
+    "verify-all": "node .dev-tools/ci-route/run.mjs -action verify-all -local-action verify-all-local",
+    "verify-all-local": "node scripts/run-eucli-actions.mjs verify-static verify-unit verify-instances-local",
     "ci-status": "gh run list --limit 5",
     "ci-watch": "gh run watch --interval 30 --exit-status"
   }

@@ -23,12 +23,14 @@
 | 封装 | 串行动作 | 用途 |
 | --- | --- | --- |
 | `verify-static` | `atom-static-lint` → `atom-secret-scan` → `atom-version-check` | 静态检查、密钥扫描与版本一致性（云端 CI 自动执行） |
-| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-testdata` → `atom-test-rust` → `atom-test-secret-scan` → `atom-test-localinst` | 构建脚本单测、前端治理契约单测、TS 属性测试、测试数据生成器/验证器单测、4 crate Rust 测试、密钥扫描单测与 `localinst`/隔离自检单测（云端 CI 自动执行） |
-| `verify-instances` | `atom-verify-isolation` → `atom-inst-testdata` → `verify-ui-fast` → `atom-desktop-silent` | Windows 真机全链路实机自隔离验收（云端 CI 在 `package` 之后自动执行） |
+| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-testdata` → `atom-test-rust` → `atom-test-secret-scan` → `atom-test-localinst` → `atom-test-ci-route` | 构建脚本单测、前端治理契约单测、TS 属性测试、测试数据生成器/验证器单测、4 crate Rust 测试、密钥扫描单测、`localinst`/隔离自检单测与 `ci-route` 自测（云端 CI 自动执行） |
+| `verify-instances` | `ci-route`（默认路由至云端 CI） | 默认接管/触发云端 CI 全量真机实例验收 |
+| `verify-instances-local` | `atom-verify-isolation` → `atom-inst-testdata` → `verify-ui-fast` → `atom-desktop-silent` | 本机兜底与 Windows 云端 CI 在 `package` 之后实际执行的真机全链路实机自隔离验收 |
 | `verify-fast` | `verify-static` → `atom-test-property` → `atom-ui-light` | 提交前快速门禁：静态检查 + TS 属性测试 + 轻量界面直连 |
 | `verify-ui-fast` | `atom-ui-light` → `atom-ui-property` | 自隔离会话内轻量界面直连 + 固定种子 UI 状态机探索 |
 | `verify-e2e` | `atom-ui-light` → `atom-desktop-silent` | 自隔离会话内轻量界面直连 + 真实静默桌面双档实机验证 |
-| `verify-all` | `verify-static` → `verify-unit` → `verify-instances` | 全量收口：静态、全部单测与全部实机自隔离验收 |
+| `verify-all` | `ci-route`（默认路由至云端 CI） | 默认接管/触发云端 CI 整仓全量验收 |
+| `verify-all-local` | `verify-static` → `verify-unit` → `verify-instances-local` | 本机兜底的全量收口：静态、全部单测与全部实机自隔离验收 |
 
 单点能力：`testdata-list` 输出生成器能力清单；`atom-verify-isolation` 执行双实例自隔离自检；`atom-inst-testdata` 执行测试数据端到端验证。
 
@@ -40,8 +42,10 @@ node scripts/run-eucli-actions.mjs verify-static
 node scripts/run-eucli-actions.mjs verify-unit
 node scripts/run-eucli-actions.mjs package
 node scripts/run-eucli-actions.mjs verify-instances
+node scripts/run-eucli-actions.mjs verify-instances-local
 eucli-run run quick-bar verify-fast
 eucli-run run quick-bar verify-all
+eucli-run run quick-bar verify-all-local
 ```
 
-封装统一按动作名串行执行，失败立即透传子进程非零退出码；封装可以嵌套引用其他封装，循环引用与超深嵌套会被拒绝。云端 Windows CI 完整执行 `verify-static` → `verify-unit` → `package` → `verify-instances`。
+封装统一按动作名串行执行，失败立即透传子进程非零退出码；封装可以嵌套引用其他封装，循环引用与超深嵌套会被拒绝。云端 Windows CI 完整执行 `verify-static` → `verify-unit` → `package` → `verify-instances-local`（避免触发 `ci-route` 防递归守卫）。
