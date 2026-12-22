@@ -75,7 +75,7 @@ node .dev-tools/eucli-testdata/cli.mjs generate --out "$env:TEMP\qb-faults" --pr
 - 用户主目录本身、`%APPDATA%` / `%LOCALAPPDATA%` 根目录本身与 `com.fastwindow.quickbar` 应用数据目录；
 - 已存在的普通文件、符号链接或目录联接。
 
-系统临时目录等用户数据根的子目录保持可用，验证数据只落在临时目录或 `eucli-inst` 租约内。
+系统临时目录等用户数据根的子目录保持可用，验证数据只落在临时目录或仓内 `localinst` 自隔离会话内。
 
 ## 确定性与契约
 
