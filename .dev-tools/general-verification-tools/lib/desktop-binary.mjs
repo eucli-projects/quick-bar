@@ -24,6 +24,10 @@ const FRONTEND_DIST_INDEX = path.join('dist', 'index.html')
 const SCHEMA_DIR = path.join('src-tauri', 'gen', 'schemas')
 const BINARY_NAME = 'quick-bar.exe'
 const TAURI_CONFIG_ENV = 'TAURI_CONFIG'
+const PACKAGED_APP_DIR_CANDIDATES = [
+  path.join('dist-app', 'quick-bar-windows', 'package'),
+  path.join('dist-app', 'quick-bar-windows-dev', 'package'),
+]
 
 const FRONTEND_SOURCE_ENTRIES = [
   'src',
@@ -94,8 +98,20 @@ export function resolveCargoTargetDir(root, crate = 'src-tauri') {
 
 export function resolveDesktopBinaryPaths(root) {
   const targetDir = resolveCargoTargetDir(root, 'src-tauri')
+  for (const rel of PACKAGED_APP_DIR_CANDIDATES) {
+    const candidate = path.join(root, rel, BINARY_NAME)
+    if (fs.existsSync(candidate)) {
+      return {
+        targetDir,
+        appDir: path.join(root, rel),
+        binaryPath: candidate,
+        distIndex: path.join(root, FRONTEND_DIST_INDEX),
+      }
+    }
+  }
   return {
     targetDir,
+    appDir: '',
     binaryPath: path.join(targetDir, 'release', BINARY_NAME),
     distIndex: path.join(root, FRONTEND_DIST_INDEX),
   }
@@ -217,6 +233,12 @@ export function ensureFrontendBuild(root, { force = false } = {}) {
 
 export function ensureDesktopBinary(root, { force = false } = {}) {
   const paths = resolveDesktopBinaryPaths(root)
+  const latestFrontendSource = latestMtimeOf(root, FRONTEND_SOURCE_ENTRIES)
+  const latestDesktopSource = Math.max(latestFrontendSource, latestMtimeOf(root, DESKTOP_SOURCE_ENTRIES))
+  if (!force && paths.appDir && mtimeOf(paths.binaryPath) >= latestDesktopSource && mtimeOf(paths.binaryPath) > 0) {
+    log(`复用已装配桌面包二进制，跳过构建：${paths.binaryPath}`)
+    return { ...paths, builtFrontend: false, builtBinary: false }
+  }
   const frontend = ensureFrontendBuild(root, { force })
   const latestSource = latestMtimeOf(root, DESKTOP_SOURCE_ENTRIES)
   if (!force && !frontend.built && mtimeOf(paths.binaryPath) >= latestSource && mtimeOf(paths.binaryPath) > 0) {

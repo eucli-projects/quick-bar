@@ -1,17 +1,12 @@
 #!/usr/bin/env node
 /**
- * verify-ui-light：基于 eucli-inst 租约的轻量界面直连档验证原子。
+ * verify-ui-light：基于仓内 `localinst` 自隔离会话的轻量界面直连档验证原子。
  *
- * 外层（默认）：
- *   1. 断言仓库根、前端依赖与 Git 快照；
- *   2. `eucli-inst run --manifest launch/eucli-inst-ui.toml` 把内层验证器
- *      放进隔离租约执行（Vite 由清单托管，端口/缓存目录全部来自租约）；
- *   3. 租约回收后核验端口关闭、本次租约释放与源码工作区前后一致。
- *
- * 内层（--managed）：
- *   用无头 Chromium/Edge 经原生 CDP 走通主管理视图（设置页各页签、能力浏览、
- *   已注册按钮管理）与 `?view=result` 结果弹窗视图；全程采集 console.error
- *   与未捕获 pageerror，必须为 0。
+ * 流程：
+ *   1. 在临时隔离会话内拉起 `scripts/dev-web-harness.mjs`（端口与 Vite 缓存全部隔离）；
+ *   2. 用无头 Chromium/Edge 经原生 CDP 走通主管理视图（设置页各页签、能力浏览、
+ *      已注册按钮管理）与 `?view=result` 结果弹窗视图；
+ *   3. 断言 0 console.error、0 pageerror、端口关闭、哨兵主目录全空与源码工作区不变。
  *
  * 纯 Node ESM，零第三方依赖。
  */
@@ -20,13 +15,17 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import {
+  createSession,
+  reserveLoopbackPort,
+  waitForCondition,
+} from '../../common/localinst/index.mjs'
+import {
   attachPageTarget,
   bodyText,
   clickByAriaLabel,
   clickByText,
   clickByTextContains,
   collectDiagnostics,
-  countBySelector,
   evaluate,
   launchHeadlessBrowser,
   navigate,
@@ -34,69 +33,19 @@ import {
   waitForExpression,
   waitForPageTarget,
 } from '../lib/cdp.mjs'
-import { waitForPortClosed } from '../lib/process-probe.mjs'
 import {
   VerificationError,
-  assertGitStatusUnchanged,
-  assertLeaseReleased,
   assertNodeModules,
   assertRepoRoot,
-  captureGitStatus,
-  createRunResultFile,
   fail,
   formatDuration,
   pass,
-  readRunResult,
-  removeRunResult,
-  runEucliInst,
-  writeEvidence,
-  writeRunResult,
 } from '../lib/runtime.mjs'
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
-const MANIFEST_PATH = 'launch/eucli-inst-ui.toml'
-const RESULT_ENV = 'QUICK_BAR_VERIFY_RESULT_FILE'
-const MANAGED_FLAG = '--managed'
 const HARNESS_METADATA_FILE = 'dev-web-harness.json'
-const DATA_DIR_FIXTURE = 'C:/eucli-inst/quick-bar-browser-direct/data'
+const DATA_DIR_FIXTURE = 'C:/localinst/quick-bar-browser-direct/data'
 const RESULT_TEXT = '浏览器直连结果：Quick Bar 已完成一次翻译。'
-
-function requireEnv(name) {
-  const value = String(process.env[name] || '').trim()
-  if (!value) throw new VerificationError(`缺少租约环境变量 ${name}`)
-  return value
-}
-
-function readPort(name) {
-  const raw = requireEnv(name)
-  const port = Number(raw)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new VerificationError(`${name} 不是合法端口：${raw}`)
-  }
-  return port
-}
-
-function waitForFileJson(filePath, { timeoutMs = 30_000, intervalMs = 100 } = {}) {
-  return new Promise((resolve, reject) => {
-    const deadline = Date.now() + timeoutMs
-    const poll = () => {
-      if (fs.existsSync(filePath)) {
-        try {
-          resolve(JSON.parse(fs.readFileSync(filePath, 'utf8')))
-          return
-        } catch {
-          // 文件可能仍在写入，继续等待。
-        }
-      }
-      if (Date.now() >= deadline) {
-        reject(new VerificationError(`等待租约元数据超时：${filePath}`))
-        return
-      }
-      setTimeout(poll, intervalMs)
-    }
-    poll()
-  })
-}
 
 function cardExpression(cardTitle, action) {
   return `(() => {
@@ -121,52 +70,85 @@ async function clickCardButton(connection, cardTitle, label) {
   if (clicked !== true) throw new VerificationError(`未找到按钮：${cardTitle} / ${label}`)
 }
 
-async function runInsideLease(startedAt) {
-  const port = readPort('EUCLI_INST_PORT_WEB')
-  const leaseId = requireEnv('EUCLI_INST_LEASE_ID')
-  const tempDir = path.resolve(requireEnv('EUCLI_INST_TEMP_DIR'))
-  const evidenceDir = String(process.env.EUCLI_INST_EVIDENCE_DIR || '').trim()
-  const resultFile = String(process.env[RESULT_ENV] || '').trim()
-  const baseUrl = `http://127.0.0.1:${port}/`
+async function waitForHarnessMetadata(filePath, proc) {
+  return waitForCondition(
+    `dev-web-harness 元数据 ${filePath}`,
+    () => {
+      if (proc.exited()) {
+        throw new VerificationError(
+          `dev-web-harness 提前退出（code=${proc.exitInfo()?.code}）：\n${proc.stderr() || proc.stdout()}`,
+        )
+      }
+      if (!fs.existsSync(filePath)) return null
+      try {
+        return JSON.parse(fs.readFileSync(filePath, 'utf8'))
+      } catch {
+        return null
+      }
+    },
+    { timeoutMs: 30_000, intervalMs: 100 },
+  )
+}
 
-  if (resultFile) {
-    writeRunResult(resultFile, {
-      phase: 'started',
-      leaseId,
-      port,
-      startedAt: new Date().toISOString(),
-    })
-  }
-
-  const metadata = await waitForFileJson(path.join(tempDir, HARNESS_METADATA_FILE))
-  if (metadata?.mode !== 'browser-direct' || Number(metadata?.port) !== port) {
-    throw new VerificationError(`浏览器直连元数据不符合预期：${JSON.stringify(metadata)}`)
-  }
-  pass('dev server metadata', `mode=${metadata.mode} port=${port}`)
+async function run() {
+  const startedAt = Date.now()
+  const root = assertRepoRoot(path.dirname(SCRIPT_PATH))
+  assertNodeModules(root)
+  const harnessScript = path.join(root, 'scripts', 'dev-web-harness.mjs')
 
   const executablePath = resolveBrowserExecutable()
   if (!executablePath) {
     throw new VerificationError('未找到 Chromium/Edge；可用 QUICK_BAR_CDP_BROWSER 指定')
   }
 
-  const browser = await launchHeadlessBrowser({
-    executablePath,
-    profileDir: path.join(tempDir, 'browser-profile'),
-  })
+  const session = createSession('quick-bar-ui-light', { repoRoot: root })
+  const port = session.trackPort(await reserveLoopbackPort())
+  const baseUrl = `http://127.0.0.1:${port}/`
+  const metadataPath = path.join(session.tempDir, HARNESS_METADATA_FILE)
+
+  let browser = null
   let connection = null
   let diagnostics = null
+  let keepOnFailure = false
   const report = {
-    leaseId,
+    sessionId: session.id,
     port,
     browser: executablePath,
-    metadata,
     startedAt: new Date().toISOString(),
     steps: [],
     consoleErrors: [],
     consoleWarnings: [],
     pageErrors: [],
   }
+
   try {
+    console.log(`[verify-ui-light] 仓库根：${root}`)
+    console.log(`[verify-ui-light] 启动隔离 Vite 浏览器直连服务：port=${port}`)
+    const harnessProc = session.spawn(
+      'dev-web-harness',
+      process.execPath,
+      [harnessScript, '--port', String(port), '--temp-dir', session.tempDir],
+      {
+        cwd: root,
+        env: session.isolatedEnv({
+          QUICK_BAR_BROWSER_DIRECT: '1',
+          QUICK_BAR_HARNESS_PORT: String(port),
+          QUICK_BAR_HARNESS_TEMP_DIR: session.tempDir,
+        }),
+      },
+    )
+
+    const metadata = await waitForHarnessMetadata(metadataPath, harnessProc)
+    if (metadata?.mode !== 'browser-direct' || Number(metadata?.port) !== port) {
+      throw new VerificationError(`浏览器直连元数据不符合预期：${JSON.stringify(metadata)}`)
+    }
+    report.metadata = metadata
+    pass('dev server metadata', `mode=${metadata.mode} port=${port}`)
+
+    browser = await launchHeadlessBrowser({
+      executablePath,
+      profileDir: path.join(session.tempDir, 'browser-profile'),
+    })
     const targets = await waitForPageTarget(browser.port, { timeoutMs: 20_000 })
     connection = await attachPageTarget(targets[0])
     diagnostics = collectDiagnostics(connection)
@@ -397,24 +379,29 @@ async function runInsideLease(startedAt) {
     }
     pass('console cleanliness', `console.error=0 pageerror=0 warning=${report.consoleWarnings.length}`)
 
+    diagnostics.dispose()
+    diagnostics = null
+    connection.close()
+    connection = null
+    await browser.close()
+    browser = null
+
+    await session.stopAll()
+    await session.assertTrackedPortsClosed()
+    pass('session port closed', `port=${port}`)
+
+    session.assertSentinelClean('verify-ui-light')
+    pass('sentinel clean', 'HOME/XDG/APPDATA/LOCALAPPDATA empty')
+
+    session.assertWorkspaceClean('verify-ui-light')
+    pass('source tree untouched', 'git status identical')
+
     report.finishedAt = new Date().toISOString()
     report.durationMs = Date.now() - startedAt
-    const evidencePath = writeEvidence(evidenceDir, 'ui-light-report.json', report)
-    if (evidencePath) pass('evidence written', evidencePath)
-
-    if (resultFile) {
-      writeRunResult(resultFile, {
-        phase: 'finished',
-        ok: true,
-        leaseId,
-        port,
-        durationMs: report.durationMs,
-        consoleErrors: 0,
-        pageErrors: 0,
-      })
-    }
-    console.log(`ALL PASS | verify-ui-light | 内层耗时 ${formatDuration(startedAt)}`)
+    session.writeEvidenceJson('ui-light-report.json', report)
+    console.log(`ALL PASS | verify-ui-light | 总耗时 ${formatDuration(startedAt)}`)
   } catch (error) {
+    keepOnFailure = true
     report.finishedAt = new Date().toISOString()
     report.error = String(error?.message || error)
     if (diagnostics) {
@@ -422,80 +409,17 @@ async function runInsideLease(startedAt) {
       report.consoleWarnings = diagnostics.consoleWarnings.slice()
       report.pageErrors = diagnostics.pageErrors.slice()
     }
-    writeEvidence(evidenceDir, 'ui-light-report.json', report)
-    if (resultFile) {
-      writeRunResult(resultFile, {
-        phase: 'finished',
-        ok: false,
-        leaseId,
-        port,
-        error: report.error,
-        durationMs: Date.now() - startedAt,
-      })
-    }
+    session.writeEvidenceJson('ui-light-report.json', report)
     throw error
   } finally {
     diagnostics?.dispose()
     connection?.close()
-    await browser.close()
+    if (browser) await browser.close()
+    await session.close({ keepDir: keepOnFailure, verifyPorts: false })
   }
 }
 
-async function runOuter() {
-  const startedAt = Date.now()
-  const root = assertRepoRoot(path.dirname(SCRIPT_PATH))
-  assertNodeModules(root)
-  const before = captureGitStatus(root)
-  const resultFile = createRunResultFile('quick-bar-ui-light')
-  try {
-    console.log(`[verify-ui-light] 仓库根：${root}`)
-    console.log(`[verify-ui-light] 启动 eucli-inst 租约：${MANIFEST_PATH}`)
-    const result = runEucliInst(
-      ['run', '--repo', root, '--manifest', MANIFEST_PATH, '--ttl', '300', '--', process.execPath, SCRIPT_PATH, MANAGED_FLAG],
-      {
-        cwd: root,
-        env: { ...process.env, [RESULT_ENV]: resultFile },
-        timeoutMs: 600_000,
-      },
-    )
-    const inner = fs.existsSync(resultFile) ? readRunResult(resultFile) : null
-    if (result.status !== 0) {
-      throw new VerificationError(
-        `eucli-inst run 失败（退出码 ${result.status ?? 'null'}）${inner?.error ? `：${inner.error}` : ''}`,
-      )
-    }
-    if (!inner || inner.ok !== true) throw new VerificationError('内层验证未留下成功结果')
-    pass('eucli-inst run exit', '0')
-
-    if (!(await waitForPortClosed(inner.port, { timeoutMs: 15_000 }))) {
-      throw new VerificationError(`租约回收后 Vite 端口仍在监听：${inner.port}`)
-    }
-    pass('lease port closed', `port=${inner.port}`)
-
-    const ledger = assertLeaseReleased(inner.leaseId)
-    pass('lease released', `leaseId=${inner.leaseId} otherActiveLeases=${ledger.remaining}`)
-
-    const after = captureGitStatus(root)
-    assertGitStatusUnchanged(before, after, '轻量界面直连档运行')
-    pass('source tree untouched', 'git status identical')
-
-    console.log(`ALL PASS | verify-ui-light | 总耗时 ${formatDuration(startedAt)}`)
-  } finally {
-    removeRunResult(resultFile)
-  }
-}
-
-async function main() {
-  const managed = process.argv.includes(MANAGED_FLAG)
-  const startedAt = Date.now()
-  if (managed) {
-    await runInsideLease(startedAt)
-    return
-  }
-  await runOuter()
-}
-
-main().catch(error => {
+run().catch(error => {
   fail('verify-ui-light', error)
   process.exitCode = 1
 })

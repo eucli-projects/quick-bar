@@ -2,9 +2,7 @@
 
 # verify-ui-light：轻量界面直连档
 
-在 `eucli-inst` 隔离租约内启动 Vite 浏览器直连服务（`launch/eucli-inst-ui.toml`
-托管 `scripts/dev-web-harness.mjs`），再用无头 Edge/Chrome 经原生 CDP 驱动真实界面链路。
-不打包 Rust 桌面外壳，秒级覆盖主管理视图与结果弹窗。
+在仓内 `localinst` 自隔离会话内启动 Vite 浏览器直连服务（`scripts/dev-web-harness.mjs`），再用无头 Edge/Chrome 经原生 CDP 驱动真实界面链路。不打包 Rust 桌面外壳，秒级覆盖主管理视图与结果弹窗。
 
 ## 用法
 
@@ -15,7 +13,6 @@ node .dev-tools/general-verification-tools/verify-ui-light/run.mjs
 前置条件：
 
 - 已执行 `pnpm install`；
-- 本机 `eucli-inst-server` 正在运行且 `eucli-inst ping` 连通；
 - 本机有可用的 Edge/Chrome（也可用 `QUICK_BAR_CDP_BROWSER` 指定）。
 
 ## 覆盖范围
@@ -28,7 +25,6 @@ node .dev-tools/general-verification-tools/verify-ui-light/run.mjs
 
 ## 隔离与证据
 
-- 端口、临时目录、Vite 预构建缓存与浏览器 profile 全部来自本次租约；
-- 运行前后对比 Git 工作区，源码树零改动；
-- 收尾核验本次 `leaseId` 已释放、租约端口已关闭，不触碰其它并发租约；
-- 证据写入本次租约的证据目录 `ui-light-report.json`。
+- 回环端口、临时目录、Vite 预构建缓存与浏览器 profile 全部由 `localinst` 自隔离会话分配并在结束后回收；
+- 结束后核验端口已关闭、哨兵主目录全空、源码工作区零改动；
+- 证据写入会话证据目录 `ui-light-report.json`（失败时保留排查）。

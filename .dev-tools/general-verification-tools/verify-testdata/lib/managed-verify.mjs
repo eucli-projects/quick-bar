@@ -1,9 +1,10 @@
-// 租约内验证主体：等待静默桌面就绪，核验进程/窗口隔离与 WebView2 CDP 挂载，
+// 自隔离会话内验证主体：等待静默桌面就绪，核验进程/窗口隔离与 WebView2 CDP 挂载，
 // 按 showcase / faults 模式执行专项核验，最后优雅关停并落盘证据。
 // 纯 Node ESM，零第三方依赖。
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { waitForCondition } from '../../../common/localinst/index.mjs'
 import {
   bodyText,
   clickByText,
@@ -21,7 +22,6 @@ import {
   postControl,
   samePath,
   waitFor,
-  waitForFileJson,
 } from '../../lib/desktop-session.mjs'
 import {
   isProcessAlive,
@@ -37,9 +37,7 @@ import {
   formatDuration,
   pass,
   writeEvidence,
-  writeRunResult,
 } from '../../lib/runtime.mjs'
-import { readLeaseContext } from './lease-context.mjs'
 import { verifyShowcase } from './showcase-checks.mjs'
 import { verifyFaults } from './fault-checks.mjs'
 
@@ -54,7 +52,7 @@ function assertProcessTreeIsolated({ launchInfo, repoRoot, webviewDir }) {
   if (!rootEntry) throw new VerificationError('桌面根进程不在进程树中')
   if (!samePath(rootEntry.executablePath, launchInfo.binary)) {
     throw new VerificationError(
-      `桌面进程不是租约目录中的副本：${rootEntry.executablePath} != ${launchInfo.binary}`,
+      `桌面进程不是隔离目录中的副本：${rootEntry.executablePath} != ${launchInfo.binary}`,
     )
   }
   for (const entry of tree) {
@@ -63,7 +61,7 @@ function assertProcessTreeIsolated({ launchInfo, repoRoot, webviewDir }) {
     }
     const isWebview = entry.name.toLowerCase() === 'msedgewebview2.exe'
     if (!isWebview && entry.executablePath && !isWithin(launchInfo.tempDir, entry.executablePath)) {
-      throw new VerificationError(`桌面应用进程不是来自租约目录：${entry.executablePath}`)
+      throw new VerificationError(`桌面应用进程不是来自隔离目录：${entry.executablePath}`)
     }
   }
   const webviews = tree.filter(entry => entry.name.toLowerCase() === 'msedgewebview2.exe')
@@ -72,7 +70,7 @@ function assertProcessTreeIsolated({ launchInfo, repoRoot, webviewDir }) {
   if (userDataDirs.length === 0) throw new VerificationError('WebView2 进程未携带 --user-data-dir')
   for (const dir of userDataDirs) {
     if (!isWithin(webviewDir, dir)) {
-      throw new VerificationError(`WebView2 数据目录不在租约内：${dir}`)
+      throw new VerificationError(`WebView2 数据目录不在隔离目录内：${dir}`)
     }
   }
   if (launchInfo.poisonWebviewDir && fs.existsSync(launchInfo.poisonWebviewDir)) {
@@ -101,34 +99,17 @@ async function assertSilentWindows(pid) {
   }
 }
 
-function finishResultFile(context, payload) {
-  if (context.resultFile) writeRunResult(context.resultFile, payload)
-}
-
-/** 在本次租约内执行完整验证。 */
-export async function verifyInsideLease(startedAt) {
-  const context = readLeaseContext()
+/** 在本次自隔离会话内执行完整验证。 */
+export async function verifyInsideSession(context, launcherProc, startedAt) {
   const repoRoot = assertRepoRoot(path.resolve(MODULE_DIR, '..', '..', '..', '..'))
   const expectedDataDir = path.join(context.dataDir, 'data')
   const expectedConfigDir = path.join(context.dataDir, 'config')
   const expectedWebviewDir = path.join(context.dataDir, 'webview2')
   const launchInfoPath = path.join(context.tempDir, LAUNCH_INFO_FILE)
 
-  finishResultFile(context, {
-    phase: 'started',
-    mode: context.mode,
-    leaseId: context.leaseId,
-    instance: context.instance,
-    cdpPort: context.cdpPort,
-    dataDir: context.dataDir,
-    tempDir: context.tempDir,
-    seedDir: context.seedDir,
-    startedAt: new Date().toISOString(),
-  })
-
   const report = {
     mode: context.mode,
-    leaseId: context.leaseId,
+    sessionId: context.sessionId,
     instance: context.instance,
     cdpPort: context.cdpPort,
     dataDir: context.dataDir,
@@ -148,7 +129,23 @@ export async function verifyInsideLease(startedAt) {
   let diagnostics = null
 
   try {
-    launchInfo = await waitForFileJson(launchInfoPath)
+    launchInfo = await waitForCondition(
+      `launch-info.json (${launchInfoPath})`,
+      () => {
+        if (launcherProc.exited()) {
+          throw new VerificationError(
+            `静默启动器提前退出（code=${launcherProc.exitInfo()?.code}）：\n${launcherProc.stderr() || launcherProc.stdout()}`,
+          )
+        }
+        if (!fs.existsSync(launchInfoPath)) return null
+        try {
+          return JSON.parse(fs.readFileSync(launchInfoPath, 'utf8'))
+        } catch {
+          return null
+        }
+      },
+      { timeoutMs: 30_000, intervalMs: 100 },
+    )
     if (!launchInfo.control?.url || !launchInfo.control?.token) {
       throw new VerificationError(`启动信息缺少控制端点：${JSON.stringify(launchInfo)}`)
     }
@@ -156,7 +153,7 @@ export async function verifyInsideLease(startedAt) {
       throw new VerificationError(`桌面副本路径不符合预期：${launchInfo.binary}`)
     }
     if (!samePath(launchInfo.dataDir, context.dataDir)) {
-      throw new VerificationError(`桌面数据目录与租约不一致：${launchInfo.dataDir}`)
+      throw new VerificationError(`桌面数据目录与会话不一致：${launchInfo.dataDir}`)
     }
     if (!samePath(launchInfo.seedDir, context.seedDir)) {
       throw new VerificationError(`桌面种子目录与验证请求不一致：${launchInfo.seedDir}`)
@@ -165,14 +162,14 @@ export async function verifyInsideLease(startedAt) {
       throw new VerificationError(`测试数据种子未完整合并：${JSON.stringify(launchInfo.seeded)}`)
     }
     report.launchInfo = launchInfo
-    checks.push({ name: '租约内静默桌面就绪', ok: true, detail: `pid=${launchInfo.pid}` })
+    checks.push({ name: '自隔离会话静默桌面就绪', ok: true, detail: `pid=${launchInfo.pid}` })
     pass('desktop launched', `mode=${context.mode} pid=${launchInfo.pid} cdp=${context.cdpPort}`)
 
     const shortcutConfig = JSON.parse(fs.readFileSync(path.join(expectedConfigDir, 'quick-bar-shortcut.json'), 'utf8'))
     if (!shortcutConfig.shortcut) {
       throw new VerificationError(`隔离快捷键配置缺失：${JSON.stringify(shortcutConfig)}`)
     }
-    checks.push({ name: '隔离快捷键配置已写入租约 config', ok: true, detail: shortcutConfig.shortcut })
+    checks.push({ name: '隔离快捷键配置已写入隔离 config', ok: true, detail: shortcutConfig.shortcut })
     pass('isolated config prepared', `configDir=${expectedConfigDir}`)
 
     const processInfo = assertProcessTreeIsolated({
@@ -181,18 +178,18 @@ export async function verifyInsideLease(startedAt) {
       webviewDir: expectedWebviewDir,
     })
     report.processTree = processInfo.tree
-    checks.push({ name: '进程树来自租约目录', ok: true, detail: `webview2=${processInfo.webviews.length}` })
+    checks.push({ name: '进程树来自隔离目录', ok: true, detail: `webview2=${processInfo.webviews.length}` })
     pass(
       'process tree isolated',
       `processes=${processInfo.tree.length} webview2=${processInfo.webviews.length} userDataDir=${expectedWebviewDir}`,
     )
 
-    await waitFor(() => Boolean(findSingleInstanceState(launchInfo.localAppDataDir)), {
+    await waitFor(() => Boolean(findSingleInstanceState(context.dataDir)), {
       timeoutMs: 15_000,
-      description: '单实例状态落在租约 LOCALAPPDATA',
+      description: '单实例状态落在隔离实例根目录',
     })
-    const singleInstanceState = findSingleInstanceState(launchInfo.localAppDataDir)
-    checks.push({ name: '单实例状态落在租约 LOCALAPPDATA', ok: true })
+    const singleInstanceState = findSingleInstanceState(context.dataDir)
+    checks.push({ name: '单实例状态落在隔离实例根目录', ok: true })
     pass('single-instance isolated', singleInstanceState)
 
     const windowEvidenceBefore = await assertSilentWindows(launchInfo.pid)
@@ -294,6 +291,11 @@ export async function verifyInsideLease(startedAt) {
     }
     pass('graceful close requested', 'POST /control close -> 200 ok')
 
+    diagnostics.dispose()
+    diagnostics = null
+    connection.close()
+    connection = null
+
     await waitFor(() => !isProcessAlive(Number(launchInfo.pid)), {
       timeoutMs: 20_000,
       description: '桌面进程退出',
@@ -318,11 +320,11 @@ export async function verifyInsideLease(startedAt) {
     if (evidencePath) pass('evidence written', evidencePath)
     report.evidencePath = evidencePath || null
 
-    finishResultFile(context, {
-      phase: 'finished',
+    console.log(`ALL PASS | verify-testdata(${context.mode}) | 耗时 ${formatDuration(startedAt)}`)
+    return {
       ok: true,
       mode: context.mode,
-      leaseId: context.leaseId,
+      sessionId: context.sessionId,
       instance: context.instance,
       cdpPort: context.cdpPort,
       dataDir: context.dataDir,
@@ -335,8 +337,7 @@ export async function verifyInsideLease(startedAt) {
       checks: checks.length,
       modeSummary,
       evidencePath: report.evidencePath,
-    })
-    console.log(`ALL PASS | verify-testdata(${context.mode}) | 内层耗时 ${formatDuration(startedAt)}`)
+    }
   } catch (error) {
     report.checks = checks
     report.finishedAt = new Date().toISOString()
@@ -347,18 +348,6 @@ export async function verifyInsideLease(startedAt) {
       report.pageErrors = diagnostics.pageErrors.slice()
     }
     writeEvidence(context.evidenceDir, 'testdata-report.json', report)
-    finishResultFile(context, {
-      phase: 'finished',
-      ok: false,
-      mode: context.mode,
-      leaseId: context.leaseId,
-      instance: context.instance,
-      cdpPort: context.cdpPort,
-      dataDir: context.dataDir,
-      tempDir: context.tempDir,
-      error: report.error,
-      durationMs: Date.now() - startedAt,
-    })
     throw error
   } finally {
     diagnostics?.dispose()

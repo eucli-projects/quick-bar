@@ -16,7 +16,7 @@ import {
   expectedButtonsFromRegistryDoc,
   expectedPreferencesFromConfig,
 } from './lib/expectations.mjs'
-import { readLeaseContext } from './lib/lease-context.mjs'
+import { createSessionContext } from './lib/session-context.mjs'
 import { parseArgs } from './run.mjs'
 import { readShowcaseExpectations } from './lib/showcase-checks.mjs'
 
@@ -26,17 +26,16 @@ function makeTempDir(t, prefix = 'verify-testdata-unit-') {
   return dir
 }
 
-function fullEnv(overrides = {}) {
+function fullContextInput(overrides = {}) {
   return {
-    QUICK_BAR_VERIFY_MODE: 'showcase',
-    EUCLI_INST_LEASE_ID: 'lease-unit-1',
-    EUCLI_INST_INSTANCE: 'unit-instance',
-    EUCLI_INST_PORT_CDP: '9222',
-    EUCLI_INST_DATA_DIR: 'C:/lease/data',
-    EUCLI_INST_TEMP_DIR: 'C:/lease/temp',
-    EUCLI_INST_EVIDENCE_DIR: 'C:/lease/evidence',
-    QUICK_BAR_VERIFY_RESULT_FILE: 'C:/tmp/result.json',
-    QUICK_BAR_TESTDATA_SEED_DIR: 'C:/seed',
+    mode: 'showcase',
+    sessionId: 'session-unit-1',
+    instance: 'unit-instance',
+    cdpPort: 9222,
+    dataDir: 'C:/localinst/data',
+    tempDir: 'C:/localinst/temp',
+    evidenceDir: 'C:/localinst/evidence',
+    seedDir: 'C:/seed',
     ...overrides,
   }
 }
@@ -49,28 +48,29 @@ test('parseArgs：默认值、帮助与未知参数', () => {
   assert.throws(() => parseArgs(['--unknown']), /未知参数/)
 })
 
-test('readLeaseContext：解析租约变量并校验模式', () => {
-  const context = readLeaseContext(fullEnv())
+test('createSessionContext：解析隔离会话参数并校验模式', () => {
+  const context = createSessionContext(fullContextInput())
   assert.equal(context.mode, 'showcase')
-  assert.equal(context.leaseId, 'lease-unit-1')
+  assert.equal(context.sessionId, 'session-unit-1')
   assert.equal(context.cdpPort, 9222)
-  assert.equal(context.dataDir, path.resolve('C:/lease/data'))
+  assert.equal(context.dataDir, path.resolve('C:/localinst/data'))
   assert.equal(context.seedDir, path.resolve('C:/seed'))
   assert.equal(context.faultsDir, '')
 
-  const faults = readLeaseContext(fullEnv({
-    QUICK_BAR_VERIFY_MODE: 'faults',
-    QUICK_BAR_VERIFY_FAULTS_DIR: 'C:/faults',
-    QUICK_BAR_VERIFY_REGISTRY_SAMPLE: 'C:/faults/corrupt-registry/invalid-json/data/action-buttons.json',
+  const faults = createSessionContext(fullContextInput({
+    mode: 'faults',
+    faultsDir: 'C:/faults',
+    registrySample: 'C:/faults/corrupt-registry/invalid-json/data/action-buttons.json',
   }))
   assert.equal(faults.mode, 'faults')
   assert.equal(faults.faultsDir, path.resolve('C:/faults'))
   assert.match(faults.registrySample, /invalid-json/)
 
-  assert.throws(() => readLeaseContext(fullEnv({ QUICK_BAR_VERIFY_MODE: 'unknown' })), /必须是/)
-  assert.throws(() => readLeaseContext(fullEnv({ EUCLI_INST_LEASE_ID: '' })), /EUCLI_INST_LEASE_ID/)
-  assert.throws(() => readLeaseContext(fullEnv({ EUCLI_INST_PORT_CDP: 'abc' })), /合法端口/)
-  assert.throws(() => readLeaseContext(fullEnv({ QUICK_BAR_TESTDATA_SEED_DIR: '' })), /QUICK_BAR_TESTDATA_SEED_DIR/)
+  assert.throws(() => createSessionContext(fullContextInput({ mode: 'unknown' })), /必须是/)
+  assert.throws(() => createSessionContext(fullContextInput({ sessionId: '' })), /sessionId/)
+  assert.throws(() => createSessionContext(fullContextInput({ cdpPort: 'abc' })), /合法端口/)
+  assert.throws(() => createSessionContext(fullContextInput({ cdpPort: 80 })), /合法端口/)
+  assert.throws(() => createSessionContext(fullContextInput({ seedDir: '' })), /seedDir/)
 })
 
 test('期望转换与 registry.list / DOM 断言', () => {

@@ -2,10 +2,10 @@
 /**
  * 浏览器直连档的 Vite 开发服务托管入口。
  *
- * 由 `launch/eucli-inst-ui.toml` 作为受管进程拉起：
- *   - 端口来自 eucli-inst 租约（EUCLI_INST_PORT_WEB），不读也不改启动配置；
- *   - 依赖预构建缓存落在租约临时目录；
- *   - QUICK_BAR_BROWSER_DIRECT=1 时，vite.config.ts 才启用受控适配层别名。
+ * 由仓内 `localinst` 验证器直接拉起：
+ *   - 端口来自 `--port` / `QUICK_BAR_HARNESS_PORT`，不读也不改启动配置；
+ *   - 依赖预构建缓存落在 `--temp-dir` / `QUICK_BAR_HARNESS_TEMP_DIR` 指定的临时目录；
+ *   - `QUICK_BAR_BROWSER_DIRECT=1` 时，`vite.config.ts` 才启用受控适配层别名。
  *
  * 纯 Node ESM，只依赖仓内已安装的 Vite。
  */
@@ -25,28 +25,50 @@ class HarnessError extends Error {
   }
 }
 
-function requireEnv(name) {
-  const value = String(process.env[name] || '').trim()
-  if (!value) throw new HarnessError(`缺少环境变量 ${name}`)
-  return value
+function parseArgs(argv) {
+  const out = { port: '', tempDir: '' }
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i]
+    if (token === '--port') {
+      out.port = String(argv[++i] || '').trim()
+    } else if (token.startsWith('--port=')) {
+      out.port = token.slice('--port='.length).trim()
+    } else if (token === '--temp-dir') {
+      out.tempDir = String(argv[++i] || '').trim()
+    } else if (token.startsWith('--temp-dir=')) {
+      out.tempDir = token.slice('--temp-dir='.length).trim()
+    } else {
+      throw new HarnessError(`未知参数：${token}`)
+    }
+  }
+  return out
 }
 
-function readPort(name) {
-  const raw = requireEnv(name)
+function readPort(cliValue, envName) {
+  const raw = cliValue || String(process.env[envName] || '').trim()
+  if (!raw) throw new HarnessError(`缺少 --port 或环境变量 ${envName}`)
   const port = Number(raw)
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new HarnessError(`${name} 不是合法端口：${raw}`)
+    throw new HarnessError(`${envName} 不是合法端口：${raw}`)
   }
   return port
+}
+
+function readTempDir(cliValue, envName) {
+  const raw = cliValue || String(process.env[envName] || '').trim()
+  if (!raw) throw new HarnessError(`缺少 --temp-dir 或环境变量 ${envName}`)
+  const resolved = path.resolve(raw)
+  fs.mkdirSync(resolved, { recursive: true })
+  return resolved
 }
 
 async function main() {
   if (process.env.QUICK_BAR_BROWSER_DIRECT !== '1') {
     throw new HarnessError('QUICK_BAR_BROWSER_DIRECT 必须为 1')
   }
-  const port = readPort('EUCLI_INST_PORT_WEB')
-  const tempDir = path.resolve(requireEnv('EUCLI_INST_TEMP_DIR'))
-  fs.mkdirSync(tempDir, { recursive: true })
+  const args = parseArgs(process.argv.slice(2))
+  const port = readPort(args.port, 'QUICK_BAR_HARNESS_PORT')
+  const tempDir = readTempDir(args.tempDir, 'QUICK_BAR_HARNESS_TEMP_DIR')
 
   const server = await createServer({
     root: ROOT_DIR,

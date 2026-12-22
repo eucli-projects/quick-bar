@@ -1,18 +1,16 @@
 #!/usr/bin/env node
 /**
- * verify-desktop-silent：真实静默桌面档验证原子。
+ * verify-desktop-silent：基于仓内 `localinst` 自隔离会话的真实静默桌面档验证原子。
  *
- * 外层（默认）：
- *   1. 按需构建前端产物与 release `quick-bar.exe`；
- *   2. `eucli-inst run --manifest launch/eucli-inst-desktop.toml --var app_binary=...`
- *      把内层验证器放进隔离租约；桌面副本由清单托管的启动器复制到租约目录后静默拉起；
- *   3. 租约回收后核验进程/端口/本次租约全部退净，源码工作区前后一致。
- *
- * 内层（--managed）：
- *   - 进程树来自租约目录、WebView2 指向租约 webview2 目录、Win32 可见应用窗口数为 0；
- *   - 真实 control_server 鉴权与协议响应；
- *   - WebView2 CDP 挂载真实 Tauri 主界面，隔离数据目录与配置目录读写闭环；
- *   - 通过 POST /control close 优雅关停，0 console.error / 0 pageerror。
+ * 流程：
+ *   1. 复用已装配桌面包或按需构建前端产物与 release `quick-bar.exe`；
+ *   2. 在临时自隔离会话内拉起 `scripts/launch-desktop-silent.mjs`，通过一等参数
+ *      `--instance`、`--data-dir`、`--cdp-port`、`--fw-launched --fw-action hide` 静默启动副本；
+ *   3. 核验进程树来自隔离目录、WebView2 指向 `<dataDir>/webview2`、Win32 可见应用窗口数为 0；
+ *   4. 核验真实 `control_server` 鉴权与协议响应；
+ *   5. 经 WebView2 CDP 挂载真实 Tauri 主界面，核验隔离数据目录、配置目录与 `<dataDir>/single-instance.json`；
+ *   6. 通过 `POST /control {"action":"close"}` 优雅关停，核验 0 console.error / 0 pageerror、
+ *      进程退净、端口关闭、哨兵主目录全空与源码工作区不变。
  *
  * 纯 Node ESM，零第三方依赖。
  */
@@ -21,12 +19,19 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import {
+  createSession,
+  processesMentioning,
+  reserveLoopbackPort,
+  waitForCondition,
+} from '../../common/localinst/index.mjs'
+import {
   collectDiagnostics,
   evaluate,
   reloadPage,
   sleep,
   waitForExpression,
 } from '../lib/cdp.mjs'
+import { ensureDesktopBinary } from '../lib/desktop-binary.mjs'
 import {
   extractUserDataDir,
   findMainConnection,
@@ -37,95 +42,53 @@ import {
   postControl,
   samePath,
   waitFor,
-  waitForFileJson,
 } from '../lib/desktop-session.mjs'
 import {
   isProcessAlive,
   listProcesses,
   listVisibleTopLevelWindows,
   processTree,
-  processesMentioning,
   visibleAppWindowsForPids,
   waitForPortClosed,
 } from '../lib/process-probe.mjs'
-import { ensureDesktopBinary } from '../lib/desktop-binary.mjs'
 import {
   VerificationError,
-  assertGitStatusUnchanged,
-  assertLeaseReleased,
   assertNodeModules,
   assertRepoRoot,
-  captureGitStatus,
-  createRunResultFile,
   fail,
   formatDuration,
   pass,
-  readRunResult,
-  removeRunResult,
-  runEucliInst,
-  writeEvidence,
-  writeRunResult,
 } from '../lib/runtime.mjs'
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
-const MANIFEST_PATH = 'launch/eucli-inst-desktop.toml'
-const RESULT_ENV = 'QUICK_BAR_VERIFY_RESULT_FILE'
-const MANAGED_FLAG = '--managed'
 const LAUNCH_INFO_FILE = 'launch-info.json'
 const DISPLAY_MODE_FILE = 'quick-bar-display-mode.json'
 const SHORTCUT_FILE = 'quick-bar-shortcut.json'
 const ISOLATED_SHORTCUT = 'Control+Alt+Shift+F12'
 
-function requireEnv(name) {
-  const value = String(process.env[name] || '').trim()
-  if (!value) throw new VerificationError(`缺少租约环境变量 ${name}`)
-  return value
-}
+async function run() {
+  const startedAt = Date.now()
+  const root = assertRepoRoot(path.dirname(SCRIPT_PATH))
+  assertNodeModules(root)
+  const binaries = ensureDesktopBinary(root)
+  console.log(`[verify-desktop-silent] 桌面二进制：${binaries.binaryPath}`)
 
-function readPort(name) {
-  const raw = requireEnv(name)
-  const port = Number(raw)
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
-    throw new VerificationError(`${name} 不是合法端口：${raw}`)
-  }
-  return port
-}
+  const launcherScript = path.join(root, 'scripts', 'launch-desktop-silent.mjs')
+  const session = createSession('quick-bar-desktop-silent', { repoRoot: root })
+  const cdpPort = session.trackPort(await reserveLoopbackPort())
+  const instance = `desktop-silent-${process.pid}`
 
-async function verifyInsideLease(startedAt) {
-  const cdpPort = readPort('EUCLI_INST_PORT_CDP')
-  const leaseId = requireEnv('EUCLI_INST_LEASE_ID')
-  const instance = requireEnv('EUCLI_INST_INSTANCE')
-  const dataDir = path.resolve(requireEnv('EUCLI_INST_DATA_DIR'))
-  const tempDir = path.resolve(requireEnv('EUCLI_INST_TEMP_DIR'))
-  const evidenceDir = String(process.env.EUCLI_INST_EVIDENCE_DIR || '').trim()
-  const resultFile = String(process.env[RESULT_ENV] || '').trim()
-  const repoRoot = assertRepoRoot(path.dirname(SCRIPT_PATH))
-
-  const expectedDataDir = path.join(dataDir, 'data')
-  const expectedConfigDir = path.join(dataDir, 'config')
-  const expectedWebviewDir = path.join(dataDir, 'webview2')
-  const localAppDataDir = path.join(tempDir, 'host-env', 'localappdata')
-  const launchInfoPath = path.join(tempDir, LAUNCH_INFO_FILE)
-
-  if (resultFile) {
-    writeRunResult(resultFile, {
-      phase: 'started',
-      leaseId,
-      instance,
-      cdpPort,
-      dataDir,
-      tempDir,
-      startedAt: new Date().toISOString(),
-    })
-  }
+  const expectedDataDir = path.join(session.dataDir, 'data')
+  const expectedConfigDir = path.join(session.dataDir, 'config')
+  const expectedWebviewDir = path.join(session.dataDir, 'webview2')
+  const launchInfoPath = path.join(session.tempDir, LAUNCH_INFO_FILE)
 
   const report = {
-    leaseId,
+    sessionId: session.id,
     instance,
     cdpPort,
-    dataDir,
-    tempDir,
-    localAppDataDir,
+    dataDir: session.dataDir,
+    tempDir: session.tempDir,
     startedAt: new Date().toISOString(),
     steps: [],
     consoleErrors: [],
@@ -139,12 +102,54 @@ async function verifyInsideLease(startedAt) {
   let launchInfo = null
   let connection = null
   let diagnostics = null
+  let keepOnFailure = false
+
   try {
-    launchInfo = await waitForFileJson(launchInfoPath)
+    console.log(`[verify-desktop-silent] 启动隔离桌面会话：instance=${instance} cdp=${cdpPort}`)
+    const launcherProc = session.spawn(
+      'desktop-launcher',
+      process.execPath,
+      [
+        launcherScript,
+        '--binary',
+        binaries.binaryPath,
+        '--instance',
+        instance,
+        '--data-dir',
+        session.dataDir,
+        '--temp-dir',
+        session.tempDir,
+        '--cdp-port',
+        String(cdpPort),
+        '--disable-selection-hook',
+      ],
+      {
+        cwd: root,
+        env: session.isolatedEnv({}, { preserveUserProfile: true }),
+      },
+    )
+
+    launchInfo = await waitForCondition(
+      `launch-info.json (${launchInfoPath})`,
+      () => {
+        if (launcherProc.exited()) {
+          throw new VerificationError(
+            `静默启动器提前退出（code=${launcherProc.exitInfo()?.code}）：\n${launcherProc.stderr() || launcherProc.stdout()}`,
+          )
+        }
+        if (!fs.existsSync(launchInfoPath)) return null
+        try {
+          return JSON.parse(fs.readFileSync(launchInfoPath, 'utf8'))
+        } catch {
+          return null
+        }
+      },
+      { timeoutMs: 30_000, intervalMs: 100 },
+    )
     if (!launchInfo.control?.url || !launchInfo.control?.token) {
       throw new VerificationError(`启动信息缺少控制端点：${JSON.stringify(launchInfo)}`)
     }
-    if (!samePath(launchInfo.binary, path.join(tempDir, 'app', 'quick-bar.exe'))) {
+    if (!samePath(launchInfo.binary, path.join(session.tempDir, 'app', 'quick-bar.exe'))) {
       throw new VerificationError(`桌面副本路径不符合预期：${launchInfo.binary}`)
     }
     report.launchInfo = launchInfo
@@ -200,16 +205,16 @@ async function verifyInsideLease(startedAt) {
     if (!rootEntry) throw new VerificationError('桌面根进程不在进程树中')
     if (!samePath(rootEntry.executablePath, launchInfo.binary)) {
       throw new VerificationError(
-        `桌面进程不是租约目录中的副本：${rootEntry.executablePath} != ${launchInfo.binary}`,
+        `桌面进程不是隔离目录中的副本：${rootEntry.executablePath} != ${launchInfo.binary}`,
       )
     }
     for (const entry of tree) {
-      if (entry.executablePath && isWithin(repoRoot, entry.executablePath)) {
+      if (entry.executablePath && isWithin(root, entry.executablePath)) {
         throw new VerificationError(`桌面进程树来自源码仓路径：${entry.executablePath}`)
       }
       const isWebview = entry.name.toLowerCase() === 'msedgewebview2.exe'
-      if (!isWebview && entry.executablePath && !isWithin(tempDir, entry.executablePath)) {
-        throw new VerificationError(`桌面应用进程不是来自租约目录：${entry.executablePath}`)
+      if (!isWebview && entry.executablePath && !isWithin(session.tempDir, entry.executablePath)) {
+        throw new VerificationError(`桌面应用进程不是来自隔离目录：${entry.executablePath}`)
       }
     }
     const webviews = tree.filter(entry => entry.name.toLowerCase() === 'msedgewebview2.exe')
@@ -220,7 +225,7 @@ async function verifyInsideLease(startedAt) {
     }
     for (const dir of webviewUserDataDirs) {
       if (!isWithin(expectedWebviewDir, dir)) {
-        throw new VerificationError(`WebView2 数据目录不在租约内：${dir}`)
+        throw new VerificationError(`WebView2 数据目录不在隔离目录内：${dir}`)
       }
     }
     if (launchInfo.poisonWebviewDir && fs.existsSync(launchInfo.poisonWebviewDir)) {
@@ -306,10 +311,11 @@ async function verifyInsideLease(startedAt) {
     pass('isolated config roundtrip', 'display mode write -> <dataDir>/config')
     report.steps.push({ step: 'config-isolation', status: 'pass' })
 
-    const singleInstanceState = findSingleInstanceState(localAppDataDir)
-    if (!singleInstanceState) {
-      throw new VerificationError(`单实例状态未落在租约 LOCALAPPDATA：${localAppDataDir}`)
-    }
+    await waitFor(() => Boolean(findSingleInstanceState(session.dataDir)), {
+      timeoutMs: 15_000,
+      description: '单实例状态落在隔离实例根目录',
+    })
+    const singleInstanceState = findSingleInstanceState(session.dataDir)
     pass('single-instance isolated', `state=${singleInstanceState}`)
     report.steps.push({ step: 'single-instance-isolation', status: 'pass' })
 
@@ -332,6 +338,11 @@ async function verifyInsideLease(startedAt) {
     }
     pass('graceful close requested', 'POST /control close -> 200 ok')
 
+    diagnostics.dispose()
+    diagnostics = null
+    connection.close()
+    connection = null
+
     await waitFor(() => !isProcessAlive(Number(launchInfo.pid)), {
       timeoutMs: 20_000,
       description: '桌面进程退出',
@@ -346,29 +357,28 @@ async function verifyInsideLease(startedAt) {
     pass('graceful shutdown', `pid=${launchInfo.pid} cdpPort=${cdpPort} closed state removed`)
     report.steps.push({ step: 'graceful-close', status: 'pass' })
 
+    await session.stopAll()
+    await session.assertTrackedPortsClosed()
+
+    await waitForCondition(
+      '隔离会话残留进程清零',
+      () => processesMentioning(session.rootDir).length === 0,
+      { timeoutMs: 15_000, intervalMs: 250 },
+    )
+    pass('process tree reclaimed', 'no process references session root')
+
+    session.assertSentinelClean('verify-desktop-silent')
+    pass('sentinel clean', 'HOME/XDG/APPDATA/LOCALAPPDATA empty')
+
+    session.assertWorkspaceClean('verify-desktop-silent')
+    pass('source tree untouched', 'git status identical')
+
     report.finishedAt = new Date().toISOString()
     report.durationMs = Date.now() - startedAt
-    const evidencePath = writeEvidence(evidenceDir, 'desktop-silent-report.json', report)
-    if (evidencePath) pass('evidence written', evidencePath)
-
-    if (resultFile) {
-      writeRunResult(resultFile, {
-        phase: 'finished',
-        ok: true,
-        leaseId,
-        instance,
-        cdpPort,
-        dataDir,
-        tempDir,
-        pid: launchInfo.pid,
-        durationMs: report.durationMs,
-        consoleErrors: 0,
-        pageErrors: 0,
-        visibleWindows: 0,
-      })
-    }
-    console.log(`ALL PASS | verify-desktop-silent | 内层耗时 ${formatDuration(startedAt)}`)
+    session.writeEvidenceJson('desktop-silent-report.json', report)
+    console.log(`ALL PASS | verify-desktop-silent | 总耗时 ${formatDuration(startedAt)}`)
   } catch (error) {
+    keepOnFailure = true
     report.finishedAt = new Date().toISOString()
     report.error = String(error?.message || error)
     if (diagnostics) {
@@ -376,97 +386,16 @@ async function verifyInsideLease(startedAt) {
       report.consoleWarnings = diagnostics.consoleWarnings.slice()
       report.pageErrors = diagnostics.pageErrors.slice()
     }
-    writeEvidence(evidenceDir, 'desktop-silent-report.json', report)
-    if (resultFile) {
-      writeRunResult(resultFile, {
-        phase: 'finished',
-        ok: false,
-        leaseId,
-        instance,
-        cdpPort,
-        dataDir,
-        tempDir,
-        error: report.error,
-        durationMs: Date.now() - startedAt,
-      })
-    }
+    session.writeEvidenceJson('desktop-silent-report.json', report)
     throw error
   } finally {
     diagnostics?.dispose()
     connection?.close()
+    await session.close({ keepDir: keepOnFailure, verifyPorts: false })
   }
 }
 
-async function runOuter() {
-  const startedAt = Date.now()
-  const root = assertRepoRoot(path.dirname(SCRIPT_PATH))
-  assertNodeModules(root)
-  const binaries = ensureDesktopBinary(root)
-  console.log(`[verify-desktop-silent] 桌面二进制：${binaries.binaryPath}`)
-  const before = captureGitStatus(root)
-  const resultFile = createRunResultFile('quick-bar-desktop-silent')
-  try {
-    console.log(`[verify-desktop-silent] 启动 eucli-inst 租约：${MANIFEST_PATH}`)
-    const result = runEucliInst(
-      [
-        'run', '--repo', root, '--manifest', MANIFEST_PATH,
-        '--ttl', '600',
-        '--var', `app_binary=${binaries.binaryPath}`,
-        '--', process.execPath, SCRIPT_PATH, MANAGED_FLAG,
-      ],
-      {
-        cwd: root,
-        env: { ...process.env, [RESULT_ENV]: resultFile },
-        timeoutMs: 900_000,
-      },
-    )
-    const inner = fs.existsSync(resultFile) ? readRunResult(resultFile) : null
-    if (result.status !== 0) {
-      throw new VerificationError(
-        `eucli-inst run 失败（退出码 ${result.status ?? 'null'}）${inner?.error ? `：${inner.error}` : ''}`,
-      )
-    }
-    if (!inner || inner.ok !== true) throw new VerificationError('内层验证未留下成功结果')
-    pass('eucli-inst run exit', '0')
-
-    if (inner.pid && isProcessAlive(Number(inner.pid))) {
-      throw new VerificationError(`桌面进程仍在运行：pid=${inner.pid}`)
-    }
-    if (!(await waitForPortClosed(inner.cdpPort, { timeoutMs: 15_000 }))) {
-      throw new VerificationError(`租约回收后 CDP 端口仍在监听：${inner.cdpPort}`)
-    }
-    pass('lease cdp port closed', `port=${inner.cdpPort}`)
-
-    const ledger = assertLeaseReleased(inner.leaseId)
-    pass('lease released', `leaseId=${inner.leaseId} otherActiveLeases=${ledger.remaining}`)
-
-    const leftovers = processesMentioning(inner.tempDir)
-    if (leftovers.length > 0) {
-      throw new VerificationError(`租约目录仍被进程占用/引用：${JSON.stringify(leftovers)}`)
-    }
-    pass('process tree reclaimed', 'no process references lease temp')
-
-    const after = captureGitStatus(root)
-    assertGitStatusUnchanged(before, after, '真实静默桌面运行')
-    pass('source tree untouched', 'git status identical')
-
-    console.log(`ALL PASS | verify-desktop-silent | 总耗时 ${formatDuration(startedAt)}`)
-  } finally {
-    removeRunResult(resultFile)
-  }
-}
-
-async function main() {
-  const managed = process.argv.includes(MANAGED_FLAG)
-  const startedAt = Date.now()
-  if (managed) {
-    await verifyInsideLease(startedAt)
-    return
-  }
-  await runOuter()
-}
-
-main().catch(error => {
+run().catch(error => {
   fail('verify-desktop-silent', error)
   process.exitCode = 1
 })

@@ -1,9 +1,9 @@
 /**
- * 真实静默桌面会话公共设施：CDP 主界面挂载、控制端点请求、租约路径比较、
+ * 真实静默桌面会话公共设施：CDP 主界面挂载、控制端点请求、隔离路径比较、
  * 单实例状态定位与隔离快捷键判定。
  *
- * verify-desktop-silent 与 verify-testdata 共用这一层，避免两套验证器
- * 对同一份宿主协议产生分叉实现。
+ * verify-desktop-silent、verify-testdata 与 verify-isolation 共用这一层，
+ * 避免多套验证器对同一份宿主协议产生分叉实现。
  *
  * 纯 Node ESM，零第三方依赖。
  */
@@ -127,16 +127,10 @@ export function extractUserDataDir(commandLine) {
   return ''
 }
 
-/** 在重定向后的 LOCALAPPDATA 中定位单实例状态文件。 */
-export function findSingleInstanceState(rootDir) {
-  const base = path.join(rootDir, 'FastWindow', 'RegisteredApps')
-  if (!fs.existsSync(base)) return null
-  for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !entry.name.startsWith('com.fastwindow.quickbar')) continue
-    const candidate = path.join(base, entry.name, 'single-instance.json')
-    if (fs.existsSync(candidate)) return candidate
-  }
-  return null
+/** 在隔离实例根目录中定位单实例状态文件（<dataDir>/single-instance.json）。 */
+export function findSingleInstanceState(dataDir) {
+  const candidate = path.join(dataDir, 'single-instance.json')
+  return fs.existsSync(candidate) ? candidate : null
 }
 
 export function shortcutParts(value) {
