@@ -107,12 +107,23 @@ export async function findMainConnection(cdpPort, { timeoutMs = 30_000 } = {}) {
   throw new VerificationError(`等待 Tauri 主界面 CDP 目标超时${lastError ? `：${lastError.message}` : ''}`)
 }
 
-/** 通过页面内的 Tauri invoke 调用宿主命令。 */
-export function invokeInPage(connection, command, args = {}) {
-  return evaluate(
+/** 通过页面内的 Tauri invoke 调用宿主命令，失败时透传明确错误文本。 */
+export async function invokeInPage(connection, command, args = {}) {
+  const result = await evaluate(
     connection,
-    `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`,
+    `(async () => {
+      try {
+        const value = await window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})
+        return { ok: true, value }
+      } catch (error) {
+        return { ok: false, error: String(error && error.message ? error.message : error) }
+      }
+    })()`,
   )
+  if (!result || result.ok !== true) {
+    throw new VerificationError(`Tauri invoke(${command}) 失败：${result?.error || 'unknown error'}`)
+  }
+  return result.value
 }
 
 /** 解析 WebView2 命令行中的 --user-data-dir。 */

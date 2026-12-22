@@ -26,6 +26,8 @@ const DATA_SCHEMA_VERSION: u32 = 1;
 const DATA_VERSION: u32 = 1;
 const META_FILE: &str = "_meta.json";
 const MIGRATIONS_FILE: &str = "_migrations.json";
+static ENSURE_READY_LOCK: Mutex<()> = Mutex::new(());
+static WRITE_JSON_SEQ: AtomicU64 = AtomicU64::new(0);
 
 struct InFlightActionCall {
     generation: u64,
@@ -411,6 +413,9 @@ fn refresh_toolbar_buttons(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 pub(crate) fn ensure_ready(app: &tauri::AppHandle) -> Result<(), String> {
+    let _guard = ENSURE_READY_LOCK
+        .lock()
+        .map_err(|_| "Quick Bar 数据目录初始化锁定失败".to_string())?;
     let data_dir = data_dir::resolve_data_dir(app)?;
     data_dir::ensure_writable_dir(&data_dir)?;
     let ledger_path = data_dir.join(MIGRATIONS_FILE);
@@ -514,7 +519,8 @@ fn write_json(path: &std::path::Path, value: &impl Serialize) -> Result<(), Stri
     }
     let payload = serde_json::to_string_pretty(value)
         .map_err(|e| format!("序列化 Quick Bar 数据失败: {e}"))?;
-    let temp_path = path.with_extension("tmp");
+    let seq = WRITE_JSON_SEQ.fetch_add(1, Ordering::Relaxed);
+    let temp_path = path.with_extension(format!("tmp-{}-{seq}", std::process::id()));
     std::fs::write(&temp_path, format!("{payload}\n"))
         .map_err(|e| format!("写入 Quick Bar 数据失败: {e}"))?;
     std::fs::rename(&temp_path, path).map_err(|e| format!("保存 Quick Bar 数据失败: {e}"))

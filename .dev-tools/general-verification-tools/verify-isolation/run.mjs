@@ -181,6 +181,7 @@ async function connectDesktopCdp(cdpPort, proc, label) {
 
   const conn = await attachPageTarget(target)
   try {
+    await conn.send('Page.bringToFront')
     await waitForCondition(
       `${label} Tauri 主界面就绪`,
       async () => {
@@ -190,7 +191,10 @@ async function connectDesktopCdp(cdpPort, proc, label) {
         try {
           const ready = await evaluate(
             conn,
-            `document.readyState === 'complete' && typeof window.__TAURI_INTERNALS__ === 'object' && !!document.querySelector('.quickbar-app')`,
+            `document.readyState === 'complete'
+              && typeof window.__TAURI_INTERNALS__ === 'object'
+              && !!document.querySelector('.quickbar-app')
+              && (document.body.innerText || '').includes('当前目标')`,
           )
           return ready === true
         } catch {
@@ -206,11 +210,22 @@ async function connectDesktopCdp(cdpPort, proc, label) {
   }
 }
 
-function invoke(conn, command, args = {}) {
-  return evaluate(
+async function invoke(conn, command, args = {}) {
+  const result = await evaluate(
     conn,
-    `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`,
+    `(async () => {
+      try {
+        const value = await window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})
+        return { ok: true, value }
+      } catch (error) {
+        return { ok: false, error: String(error && error.message ? error.message : error) }
+      }
+    })()`,
   )
+  if (!result || result.ok !== true) {
+    throw new Error(`Tauri invoke(${command}) 失败：${result?.error || 'unknown error'}`)
+  }
+  return result.value
 }
 
 async function stopDesktopGracefully(proc, cdpPort, label) {

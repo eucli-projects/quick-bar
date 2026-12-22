@@ -1,11 +1,13 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
 const CONFIG_FILE: &str = "quick-bar-data-dir.json";
 const CONFIG_DIR_NAME: &str = "config";
-const WRITE_TEST_FILE: &str = ".fw-quick-bar-write-test";
+const WRITE_TEST_PREFIX: &str = ".fw-quick-bar-write-test";
+static WRITE_TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -117,7 +119,11 @@ pub(crate) fn save_data_dir(app: &tauri::AppHandle, data_dir: &Path) -> Result<(
 pub(crate) fn ensure_writable_dir(path: &Path) -> Result<(), String> {
     std::fs::create_dir_all(path)
         .map_err(|e| format!("数据目录不可创建: {} ({e})", path.display()))?;
-    let test_path = path.join(WRITE_TEST_FILE);
+    let seq = WRITE_TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+    let test_path = path.join(format!(
+        "{WRITE_TEST_PREFIX}-{}-{seq}",
+        std::process::id()
+    ));
     std::fs::write(&test_path, b"ok")
         .map_err(|e| format!("数据目录不可写: {} ({e})", path.display()))?;
     let _ = std::fs::remove_file(test_path);
