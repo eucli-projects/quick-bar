@@ -51,4 +51,4 @@ eucli-run run quick-bar verify-all-local
 
 封装统一按动作名串行执行，失败立即透传子进程非零退出码；封装可以嵌套引用其他封装，循环引用与超深嵌套会被拒绝。云端 Windows CI 完整执行 `verify-static` → `verify-unit` → `package` → `verify-instances-local`（避免触发 `ci-route` 防递归守卫）。
 
-<!-- edm-dep: eucli-run.json @ f3613b5f6846 -->
+<!-- edm-dep: eucli-run.json @ a8266c1b3f2e -->
