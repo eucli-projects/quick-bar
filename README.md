@@ -4,7 +4,12 @@ Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 +
 
 **职责边界**
 - 负责：通过 Windows 统一取词路线读取外部软件有效选区，按快捷键或选区自动时机在附近弹出轻量能力按钮条，触发已注册能力并在独立结果窗中展示结果。
-- 不负责：直接实现各下游能力本身（只做能力消费与调度），也不负责发版事务与远程凭据管理（由外部发布协议工具负责）。
+- 不负责：直接实现各下游能力本身（只做能力消费与调度），也不负责人工维护远程发布凭据（商店化封装、校验、GitHub Release 发布与商店目录更新由本仓 GitHub Actions 云端发布流程 `.github/workflows/release.yml` 依托 `eucli-projects/release-workflows` 完成，零外部私有 CLI 依赖）。
+
+## 发布（Release）
+
+- **默认方式（云端发布）**：手动触发 `.github/workflows/release.yml`（依托 `eucli-projects/release-workflows`，零外部私有 CLI 依赖）。预演执行 `gh workflow run release.yml -f dry_run=true`，正式发布执行 `gh workflow run release.yml`；成品会发布到本仓 GitHub Releases，并自动更新 `eucli-projects/fast-window-plugins-download` 的 `catalog.json`（组织公开仓自动继承 `INDEX_REPO_TOKEN`）。
+- **可选方式（本地发布）**：仅在明确要求本地执行时，先运行 `pnpm run build:app:package` 产出原始成品包，再使用同一套零依赖 `eucli-projects/release-workflows` 引擎执行 `node <release-workflows>/bin/release.mjs fw-app --repo . --app-dir . --raw-zip <zip> --dry-run`（移除 `--dry-run` 为正式执行），不使用已退役的旧版外部发布 CLI。
 
 ## 导航
 
