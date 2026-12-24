@@ -55,7 +55,7 @@ pnpm run test:unit
 pnpm run test:property
 ```
 
-全部实机验证通过仓内自包含的 `.dev-tools/common/localinst/` 创建零外部依赖的自隔离会话，自动分配回环端口、临时目录与哨兵主目录，并在结束后硬核验端口关闭、残留进程清零、哨兵主目录全空与源码工作区不变。桌面档优先复用 `dist-app/quick-bar-windows/package/` 已装配产物，缺失时按需构建。前置条件：已执行 `pnpm install`，本机有可用的 Edge/Chrome（可用 `QUICK_BAR_CDP_BROWSER` 显式指定）。
+全部实机验证通过仓内自包含的 [`.dev-tools/common/localinst/`](../.dev-tools/common/README.md) 创建零外部依赖的自隔离会话，自动分配回环端口、临时目录与哨兵主目录，并在结束后硬核验端口关闭、残留进程清零、哨兵主目录全空与源码工作区不变。桌面档优先复用 `dist-app/quick-bar-windows/package/` 已装配产物，缺失时按需构建。前置条件：已执行 `pnpm install`，本机有可用的 Edge/Chrome（可用 `QUICK_BAR_CDP_BROWSER` 显式指定）。
 
 也可直接通过仓根内置的零依赖动作执行器（与云端 CI 共享同一套 `eucli-run.json` 动作清单）或 `eucli-run` 一键执行：
 
@@ -63,7 +63,8 @@ pnpm run test:property
 | --- | --- |
 | `node scripts/run-eucli-actions.mjs --list` | 查看全部可用动作名 |
 | `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/4 crate Clippy + 密钥扫描 + 版本一致性 |
-| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、前端、TS 属性、测试数据、4 crate Rust、密钥扫描、`localinst` 与 `ci-route` 自测） |
+| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（构建脚本、前端、TS 属性、测试数据、4 crate Rust、密钥扫描、`localinst`、`ci-route` 与 `dev-preview` 自测） |
+| `node scripts/run-eucli-actions.mjs dev-preview` | 一键拉起零污染本地隔离桌面预览实例（详情见 [.dev-tools/dev-preview/README.md](../.dev-tools/dev-preview/README.md)） |
 | `node scripts/run-eucli-actions.mjs package` | 正式编译并装配 Windows 商店基础成品包（zip） |
 | `node scripts/run-eucli-actions.mjs verify-instances` | 默认路由到云端 CI 执行全量实机自隔离验收（未提交/未推送时拦截并提示） |
 | `node scripts/run-eucli-actions.mjs verify-instances-local` | 本机兜底：全量实机自隔离验收（双实例自隔离 + 测试数据实机 + 界面直连/属性探索 + 静默桌面实机） |
@@ -77,7 +78,7 @@ pnpm run test:property
 封装动作映射一览（真实契约以 `eucli-run.json` 为准）：
 
 - `verify-static`：`atom-static-lint` → `atom-secret-scan` → `atom-version-check`；
-- `verify-unit`：`atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-testdata` → `atom-test-rust` → `atom-test-secret-scan` → `atom-test-localinst` → `atom-test-ci-route`；
+- `verify-unit`：`atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-testdata` → `atom-test-rust` → `atom-test-secret-scan` → `atom-test-localinst` → `atom-test-ci-route` → `atom-test-dev-preview`；
 - `verify-fast`：`verify-static` → `atom-test-property` → `atom-ui-light`；
 - `verify-ui-fast`：`atom-ui-light` → `atom-ui-property`；
 - `verify-e2e`：`atom-ui-light` → `atom-desktop-silent`；
@@ -86,6 +87,7 @@ pnpm run test:property
 - `verify-all`：`ci-route`（默认路由至云端 CI）；
 - `verify-all-local`：`verify-static` → `verify-unit` → `verify-instances-local`。
 
+本地隔离预览启动器说明见 [.dev-tools/dev-preview/README.md](../.dev-tools/dev-preview/README.md)，
 测试数据生成器的目录与预设说明见 [.dev-tools/eucli-testdata/README.md](../.dev-tools/eucli-testdata/README.md)，
 端到端验证链路见 [verify-testdata/README.md](../.dev-tools/general-verification-tools/verify-testdata/README.md)，
 默认云端 CI 路由与防递归守卫说明见 [.dev-tools/ci-route/README.md](../.dev-tools/ci-route/README.md)。
@@ -119,3 +121,4 @@ gh pr create --base main --head feat/your-feature
 
 <!-- edm-dep: package.json @ 82cd910e6a52 -->
 <!-- edm-dep: fw-app.json @ 39405ecb91f9 -->
+<!-- edm-dep: eucli-run.json @ f3613b5f6846 -->
