@@ -49,6 +49,18 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Check app version consistency
+        run: pnpm run apps:version:check
+
+      - name: Run build script tests
+        run: pnpm run test
+
+      - name: Run frontend unit tests
+        run: pnpm run test:unit
+
+      - name: Run Rust unit tests
+        run: node .dev-tools/general-verification-tools/verify-static-lint/run.mjs --rust-test
+
       - name: Build and package Windows app
         shell: bash
         run: |
