@@ -40,6 +40,7 @@ Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 +
 | --- | --- | --- |
 | [verify-static-lint](.dev-tools/general-verification-tools/verify-static-lint/README.md) | 统一静态检查 | `tsc` / ESLint、主 crate 与 3 个内建 Rust crate `clippy` 与 `--rust-test` |
 | [verify-secret-scan](.dev-tools/general-verification-tools/verify-secret-scan/README.md) | 静态密钥扫描 | 工作区、暂存区与全量历史 `gitleaks` 扫描 |
+| [verify-doc-check](.dev-tools/general-verification-tools/verify-doc-check/README.md) | 静态文档体检 | 死链、野文档、根目录一跳直达硬门禁与锚点 `edm` 体检 |
 | [verify-isolation](.dev-tools/general-verification-tools/verify-isolation/README.md) | 完整自隔离自检器（真机） | 双桌面实例并发隔离、目录独占锁冲突、参数优先级、零可见窗口与停机清零 |
 | [verify-testdata](.dev-tools/general-verification-tools/verify-testdata/README.md) | 测试数据端到端验证（真机） | 生成器契约自检、`showcase` 实机装载与 `faults` 损坏降级负向核验 |
 | [verify-ui-light](.dev-tools/general-verification-tools/verify-ui-light/README.md) | 轻量界面直连档（真机） | 隔离 Vite 浏览器直连 + 无头浏览器原生 CDP 验证主管理视图与结果弹窗 |
@@ -51,4 +52,4 @@ Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 +
 - **默认方式（云端发布）**：手动触发 `.github/workflows/release.yml`（依托 `eucli-projects/fast-window-release-workflows`，零外部私有 CLI 依赖）。预演执行 `gh workflow run release.yml -f dry_run=true`，正式发布执行 `gh workflow run release.yml`；成品会发布到本仓 GitHub Releases，并自动更新 `eucli-projects/fast-window-plugins-download` 的 `catalog.json`（组织公开仓自动继承 `INDEX_REPO_TOKEN`）。
 - **可选方式（本地发布）**：仅在明确要求本地执行时，先运行 `pnpm run build:app:package` 产出原始成品包，再使用同一套零依赖 Layer-2 `eucli-projects/fast-window-release-workflows` 引擎执行 `node <fast-window-release-workflows>/bin/fw-release.mjs app --core <release-workflows> --repo . --app-dir . --raw-zip <zip> --dry-run`（移除 `--dry-run` 为正式执行），不使用已退役的旧版外部发布 CLI。
 
-<!-- edm-dep: eucli-run.json @ f3613b5f6846 -->
+<!-- edm-dep: eucli-run.json @ a8266c1b3f2e -->
