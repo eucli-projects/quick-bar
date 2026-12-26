@@ -44,6 +44,7 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
+          shared-key: rust-tauri
           workspaces: src-tauri
 
       - name: Install frontend dependencies
