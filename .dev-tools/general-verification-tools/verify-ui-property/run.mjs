@@ -16,12 +16,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   createSession,
   reserveLoopbackPort,
   waitForCondition,
-} from '../../common/localinst/index.mjs'
+} from '../../common/node-cdp/index.mjs'
 import {
   attachPageTarget,
   collectDiagnostics,
@@ -30,7 +30,7 @@ import {
   resolveBrowserExecutable,
   sleep,
   waitForPageTarget,
-} from '../lib/cdp.mjs'
+} from '../../common/node-desktop/cdp.mjs'
 import {
   VerificationError,
   assertNodeModules,
@@ -38,7 +38,7 @@ import {
   fail,
   formatDuration,
   pass,
-} from '../lib/runtime.mjs'
+} from '../../common/node-desktop/runtime.mjs'
 import {
   ACTIONS,
   PLAN,
@@ -80,7 +80,7 @@ function parseIntegerOption(raw, { name, min, max }) {
   return value
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const options = { seed: DEFAULT_SEED, steps: DEFAULT_STEPS, help: false }
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]
@@ -107,7 +107,7 @@ function parseArgs(argv) {
 }
 
 /** 确定性伪随机源：同一个种子在任何机器上生成同一条动作序列。 */
-function mulberry32(seed) {
+export function mulberry32(seed) {
   let state = seed >>> 0
   return () => {
     state = (state + 0x6d2b79f5) | 0
@@ -361,7 +361,13 @@ async function main() {
   await runExploration(options)
 }
 
-main().catch(error => {
-  fail('verify-ui-property', error)
-  process.exitCode = 1
-})
+const isDirectRun =
+  process.argv[1] !== undefined &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
+
+if (isDirectRun) {
+  main().catch(error => {
+    fail('verify-ui-property', error)
+    process.exitCode = 1
+  })
+}

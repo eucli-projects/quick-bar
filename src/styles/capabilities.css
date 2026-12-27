@@ -1,0 +1,335 @@
+.quickbar-capability-loading,
+.quickbar-capability-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  color: var(--quickbar-muted);
+  font-size: 14px;
+}
+
+.quickbar-capability-browser {
+  flex: 1;
+  min-height: 0;
+  padding: 18px;
+  overflow: auto;
+}
+
+.quickbar-capability-browser h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 950;
+}
+
+.quickbar-capability-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.quickbar-capability-message {
+  margin-top: 10px;
+  border-radius: 16px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.quickbar-capability-message span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.quickbar-capability-errors {
+  display: grid;
+  gap: 8px;
+}
+
+.quickbar-capability-message-ok {
+  color: var(--quickbar-success);
+  background: var(--quickbar-success-soft);
+}
+
+.quickbar-capability-message-error {
+  color: var(--quickbar-danger);
+  background: var(--quickbar-danger-soft);
+}
+
+.quickbar-app-card-grid {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.quickbar-app-card {
+  border: 1px solid var(--quickbar-border);
+  border-radius: 22px;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  background: var(--quickbar-surface);
+  box-shadow: 0 10px 30px rgba(30, 41, 59, 0.06);
+  overflow: hidden;
+}
+
+.quickbar-app-card-main {
+  width: 100%;
+  border: 0;
+  padding: 14px 16px;
+  display: grid;
+  gap: 6px;
+  text-align: left;
+  border-radius: 16px;
+  background: #eef2f7;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.quickbar-app-card-main:hover:not(:disabled),
+.quickbar-app-card-main:focus-visible {
+  background: #e2e8f0;
+  outline: none;
+}
+
+.quickbar-app-card-title {
+  display: block;
+  font-size: 15px;
+  font-weight: 900;
+  color: #1e1b4b;
+}
+
+.quickbar-app-card-meta {
+  display: block;
+  font-size: 12px;
+  color: var(--quickbar-muted);
+}
+
+.quickbar-app-card-error {
+  margin: 0;
+  color: var(--quickbar-danger);
+  font-size: 12px;
+}
+
+.quickbar-capability-modal-backdrop {
+  position: fixed;
+  inset: var(--quickbar-topbar-height) 0 0;
+  z-index: 20;
+  padding: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.18);
+}
+
+.quickbar-capability-modal {
+  width: min(860px, 100%);
+  max-height: min(680px, calc(100vh - var(--quickbar-topbar-height) - 36px));
+  border: 1px solid var(--quickbar-border);
+  border-radius: 24px;
+  display: flex;
+  flex-direction: column;
+  background: #f8fafc;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.18);
+  overflow: hidden;
+}
+
+.quickbar-capability-modal-header {
+  padding: 16px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--quickbar-border);
+}
+
+.quickbar-capability-modal-header h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.quickbar-capability-modal-header p {
+  margin: 4px 0 0;
+  color: var(--quickbar-muted);
+  font-size: 13px;
+}
+
+.quickbar-capability-modal-header button {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  color: #475569;
+  background: #eef2f7;
+  cursor: pointer;
+  font: inherit;
+  font-size: 18px;
+}
+
+.quickbar-capability-modal-header .quickbar-modal-close-button {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #475569;
+  background: #eef2f7;
+  transition: transform 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.quickbar-capability-modal-header .quickbar-modal-close-button:hover,
+.quickbar-capability-modal-header .quickbar-modal-close-button:focus-visible {
+  color: #111827;
+  background: #e2e8f0;
+  transform: rotate(6deg);
+  outline: none;
+}
+
+.quickbar-capability-modal-body {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(180px, 250px) minmax(0, 1fr);
+  gap: 14px;
+  padding: 16px;
+  overflow: auto;
+}
+
+.quickbar-capability-modal-list {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+}
+
+.quickbar-capability-modal-list button {
+  border: 1px solid transparent;
+  border-radius: 16px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  color: var(--quickbar-text);
+  background: #eef2f7;
+  cursor: pointer;
+  font: inherit;
+}
+
+.quickbar-capability-modal-list button:hover,
+.quickbar-capability-modal-list .quickbar-capability-choice-active {
+  border-color: rgba(83, 97, 121, 0.28);
+  background: #dfe6ef;
+}
+
+.quickbar-capability-modal-list span {
+  font-weight: 900;
+}
+
+.quickbar-capability-modal-list small {
+  color: var(--quickbar-muted);
+}
+
+.quickbar-capability-modal-detail {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+.quickbar-capability-modal-detail h4 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.quickbar-capability-config-fields {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.quickbar-capability-field {
+  display: grid;
+  gap: 4px;
+}
+
+.quickbar-capability-field-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--quickbar-muted);
+}
+
+.quickbar-capability-field input,
+.quickbar-capability-field select {
+  border: 1px solid var(--quickbar-border);
+  border-radius: 14px;
+  padding: 8px 12px;
+  background: var(--quickbar-surface-strong);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.quickbar-capability-field-loading {
+  font-size: 12px;
+  color: var(--quickbar-muted);
+}
+
+.quickbar-capability-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quickbar-capability-card-actions button:not(.quickbar-action-button) {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 16px;
+  color: #ffffff;
+  font-weight: 850;
+  font-size: 13px;
+  background: var(--quickbar-accent);
+  cursor: pointer;
+}
+
+.quickbar-capability-card-actions button:not(.quickbar-action-button):hover:not(:disabled) {
+  background: var(--quickbar-accent-strong);
+}
+
+.quickbar-capability-card-actions button:not(.quickbar-action-button):disabled {
+  cursor: not-allowed;
+  opacity: 0.54;
+}
+
+@media (max-width: 760px) {
+  .quickbar-settings-page {
+    padding: 12px;
+  }
+
+  .quickbar-button-manager {
+    padding: 12px;
+  }
+
+  .quickbar-button-card-main {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .quickbar-button-title-edit {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .quickbar-capability-modal-body {
+    grid-template-columns: 1fr;
+  }
+
+  .quickbar-panel dl {
+    grid-template-columns: 78px minmax(0, 1fr);
+  }
+}

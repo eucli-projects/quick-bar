@@ -1,4 +1,3 @@
-import * as React from 'react'
 import { DynamicIcon, iconNames, type IconName } from 'lucide-react/dynamic.js'
 
 export type ButtonIconId = IconName

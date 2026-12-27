@@ -107,4 +107,4 @@ node .dev-tools/eucli-testdata/cli.mjs generate --out "$env:TEMP\qb-faults" --pr
 node --test ".dev-tools/eucli-testdata/tests/**/*.test.mjs"
 ```
 
-覆盖能力清单（文本与 JSON）、4 个预设、主题自由叠加、同种子确定性、追加防重、偏好受控合入、安全重置与陌生目录防线、全部非法路径拦截与零第三方依赖断言。真实租约消费验证见 [verify-testdata](../general-verification-tools/verify-testdata/README.md)。
+覆盖能力清单（文本与 JSON）、4 个预设、主题自由叠加、同种子确定性、追加防重、偏好受控合入、安全重置与陌生目录防线、全部非法路径拦截与零第三方依赖断言。真实桌面装载验证见 [verify-app-testdata](../general-verification-tools/verify-app-testdata/README.md)。

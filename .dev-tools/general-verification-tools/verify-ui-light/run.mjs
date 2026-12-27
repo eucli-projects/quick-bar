@@ -13,12 +13,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   createSession,
   reserveLoopbackPort,
   waitForCondition,
-} from '../../common/localinst/index.mjs'
+} from '../../common/node-cdp/index.mjs'
 import {
   attachPageTarget,
   bodyText,
@@ -32,7 +32,7 @@ import {
   resolveBrowserExecutable,
   waitForExpression,
   waitForPageTarget,
-} from '../lib/cdp.mjs'
+} from '../../common/node-desktop/cdp.mjs'
 import {
   VerificationError,
   assertNodeModules,
@@ -40,14 +40,14 @@ import {
   fail,
   formatDuration,
   pass,
-} from '../lib/runtime.mjs'
+} from '../../common/node-desktop/runtime.mjs'
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
 const HARNESS_METADATA_FILE = 'dev-web-harness.json'
 const DATA_DIR_FIXTURE = 'C:/localinst/quick-bar-browser-direct/data'
 const RESULT_TEXT = '浏览器直连结果：Quick Bar 已完成一次翻译。'
 
-function cardExpression(cardTitle, action) {
+export function cardExpression(cardTitle, action) {
   return `(() => {
     const card = Array.from(document.querySelectorAll('.quickbar-button-card'))
       .find(node => (node.textContent || '').includes(${JSON.stringify(cardTitle)}))
@@ -419,7 +419,13 @@ async function run() {
   }
 }
 
-run().catch(error => {
-  fail('verify-ui-light', error)
-  process.exitCode = 1
-})
+const isDirectRun =
+  process.argv[1] !== undefined &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
+
+if (isDirectRun) {
+  run().catch(error => {
+    fail('verify-ui-light', error)
+    process.exitCode = 1
+  })
+}
