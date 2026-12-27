@@ -129,6 +129,6 @@ gh run list --limit 5
 gh run watch --interval 30 --exit-status
 ```
 
-<!-- edm-dep: package.json @ 82cd910e6a52 -->
+<!-- edm-dep: package.json @ 3884c38ac3bd -->
 <!-- edm-dep: fw-app.json @ 39405ecb91f9 -->
-<!-- edm-dep: eucli-run.json @ a8266c1b3f2e -->
+<!-- edm-dep: eucli-run.json @ 3884c38ac3bd -->
