@@ -11,8 +11,8 @@ import {
   navigate,
   sleep,
   waitForExpression,
-} from '../lib/cdp.mjs'
-import { VerificationError } from '../lib/runtime.mjs'
+} from '../../common/node-desktop/cdp.mjs'
+import { VerificationError } from '../../common/node-desktop/runtime.mjs'
 
 const RESULT_TEXT = '浏览器直连结果：Quick Bar 已完成一次翻译。'
 

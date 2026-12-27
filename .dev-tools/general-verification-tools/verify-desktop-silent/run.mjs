@@ -17,21 +17,21 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   createSession,
   processesMentioning,
   reserveLoopbackPort,
   waitForCondition,
-} from '../../common/localinst/index.mjs'
+} from '../../common/node-cdp/index.mjs'
 import {
   collectDiagnostics,
   evaluate,
   reloadPage,
   sleep,
   waitForExpression,
-} from '../lib/cdp.mjs'
-import { ensureDesktopBinary } from '../lib/desktop-binary.mjs'
+} from '../../common/node-desktop/cdp.mjs'
+import { ensureDesktopBinary } from '../../common/node-desktop/desktop-binary.mjs'
 import {
   extractUserDataDir,
   findMainConnection,
@@ -42,7 +42,7 @@ import {
   postControl,
   samePath,
   waitFor,
-} from '../lib/desktop-session.mjs'
+} from '../../common/node-desktop/desktop-session.mjs'
 import {
   isProcessAlive,
   listProcesses,
@@ -50,7 +50,7 @@ import {
   processTree,
   visibleAppWindowsForPids,
   waitForPortClosed,
-} from '../lib/process-probe.mjs'
+} from '../../common/node-desktop/process-probe.mjs'
 import {
   VerificationError,
   assertNodeModules,
@@ -58,13 +58,13 @@ import {
   fail,
   formatDuration,
   pass,
-} from '../lib/runtime.mjs'
+} from '../../common/node-desktop/runtime.mjs'
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
-const LAUNCH_INFO_FILE = 'launch-info.json'
-const DISPLAY_MODE_FILE = 'quick-bar-display-mode.json'
-const SHORTCUT_FILE = 'quick-bar-shortcut.json'
-const ISOLATED_SHORTCUT = 'Control+Alt+Shift+F12'
+export const LAUNCH_INFO_FILE = 'launch-info.json'
+export const DISPLAY_MODE_FILE = 'quick-bar-display-mode.json'
+export const SHORTCUT_FILE = 'quick-bar-shortcut.json'
+export const ISOLATED_SHORTCUT = 'Control+Alt+Shift+F12'
 
 async function run() {
   const startedAt = Date.now()
@@ -395,7 +395,13 @@ async function run() {
   }
 }
 
-run().catch(error => {
-  fail('verify-desktop-silent', error)
-  process.exitCode = 1
-})
+const isDirectRun =
+  process.argv[1] !== undefined &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
+
+if (isDirectRun) {
+  run().catch(error => {
+    fail('verify-desktop-silent', error)
+    process.exitCode = 1
+  })
+}

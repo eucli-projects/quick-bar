@@ -39,8 +39,10 @@ fn main() {
         "csrc/lib/keyboard.cc",
         "csrc/lib/string_pool.cc",
         "csrc/lib/utils.cc",
+        "csrc/native_dispatcher.cc",
         "csrc/native_worker.cc",
         "csrc/native_host.cc",
+        "csrc/sync_selection_service.cc",
         "csrc/qb_selection_ffi.cc",
     ];
     for source in sources {

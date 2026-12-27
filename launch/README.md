@@ -30,6 +30,6 @@
 - App 启动时只读本体旁边的这一份，再叠加环境变量与命令行参数。
 - `pnpm run dev`（vite 配置）与 `pnpm run tauri:dev` 都按 `devServerPort` 对齐前端开发服务器端口。
 - 正式发版包从不包含这份文件。
-- 自动化实机验证不再依赖外部租约服务，统一由仓内 `.dev-tools/common/localinst/` 管理隔离会话、临时目录、端口分配与哨兵主目录校验，详见 [docs/development.md](../docs/development.md)。
+- 自动化实机验证不再依赖外部租约服务，统一由仓内 `.dev-tools/common/`（Go `localinst` 与 Node `node-cdp`）管理隔离会话、临时目录、端口分配与哨兵主目录校验，详见 [docs/development.md](../docs/development.md)。
 
 <!-- edm-dep: launch/launch.example.json @ 50be50b812aa -->

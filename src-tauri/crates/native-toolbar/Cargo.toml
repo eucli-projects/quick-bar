@@ -19,3 +19,10 @@ windows = { version = "0.58", features = [
 
 [dev-dependencies]
 proptest = "1.12.0"
+
+[lints.clippy]
+cognitive_complexity = "deny"
+dbg_macro = "deny"
+disallowed_methods = "deny"
+todo = "deny"
+unimplemented = "deny"
