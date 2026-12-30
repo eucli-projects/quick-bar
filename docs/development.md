@@ -89,12 +89,12 @@ pnpm run test:property
 
 封装动作映射一览（真实契约以 `eucli-run.json` 为准）：
 
-- `verify-static`：`atom-static-lint` → `atom-app-lint` → `atom-secret-scan` → `atom-doc-check` → `atom-verify-ssot` → `atom-verify-lint-baseline` → `atom-verify-timeout-baseline` → `atom-test-system` → `atom-version-check`；
+- `verify-static`（`--parallel` 有界并发）：`atom-static-lint`、`atom-app-lint`、`atom-secret-scan`、`atom-doc-check`、`atom-verify-ssot`、`atom-verify-lint-baseline`、`atom-verify-timeout-baseline`、`atom-test-system`、`atom-version-check`；
 - `verify-unit`：`atom-test-devtools` → `atom-test-rust` → `atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-app-plugins`；
 - `verify-fast`：`verify-static` → `verify-unit`；
 - `verify-ui-fast`：`atom-ui-light` → `atom-ui-property`；
 - `verify-e2e`：`atom-ui-light` → `atom-desktop-silent`；
-- `verify-placeholders`：`atom-verify-functional` → `atom-verify-data-migration` → `atom-verify-build-cache` → `atom-verify-path-centralization` → `atom-verify-visual-tokens`；
+- `verify-placeholders`（`--parallel` 有界并发）：`atom-verify-functional`、`atom-verify-data-migration`、`atom-verify-build-cache`、`atom-verify-path-centralization`、`atom-verify-visual-tokens`；
 - `verify-instances`：`cmd/ci-route`（默认路由至云端 CI）；
 - `verify-instances-local`：`atom-verify-isolation` → `atom-verify-testdata` → `atom-verify-repro-build` → `atom-verify-benchmark` → `verify-placeholders` → `atom-app-isolation` → `atom-app-testdata` → `verify-ui-fast` → `atom-desktop-silent`；
 - `verify-all`：`cmd/ci-route`（默认路由至云端 CI）；
@@ -131,4 +131,4 @@ gh run watch --interval 30 --exit-status
 
 <!-- edm-dep: package.json @ 3884c38ac3bd -->
 <!-- edm-dep: fw-app.json @ 39405ecb91f9 -->
-<!-- edm-dep: eucli-run.json @ 3884c38ac3bd -->
+<!-- edm-dep: eucli-run.json @ 0f371886014e -->

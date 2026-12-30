@@ -19,14 +19,14 @@
 
 底层原子统一由仓根 `eucli-run.json` 的 `atom-*` 动作声明，封装层统一通过 `go -C .dev-tools run ./cmd/run-actions --root .. <动作名>` 直接驱动（与 GitHub Actions Windows 云端 CI [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 共享同一入口），也可通过 `eucli-run` 调用：
 
-| 封装 | 串行动作 | 用途 |
+| 封装 | 编排动作 | 用途 |
 | --- | --- | --- |
-| `verify-static` | `atom-static-lint` → `atom-app-lint` → `atom-secret-scan` → `atom-doc-check` → `atom-verify-ssot` → `atom-verify-lint-baseline` → `atom-verify-timeout-baseline` → `atom-test-system` → `atom-version-check` | Go/前端/Rust 静态门禁、密钥扫描、文档一跳门禁、多栈配置/超时/SSOT 基线、测试体系元自检与版本一致性 |
+| `verify-static` | `--parallel`：`atom-static-lint` / `atom-app-lint` / `atom-secret-scan` / `atom-doc-check` / `atom-verify-ssot` / `atom-verify-lint-baseline` / `atom-verify-timeout-baseline` / `atom-test-system` / `atom-version-check` | Go/前端/Rust 静态门禁、密钥扫描、文档一跳门禁、多栈配置/超时/SSOT 基线、测试体系元自检与版本一致性 |
 | `verify-unit` | `atom-test-devtools` → `atom-test-rust` → `atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-app-plugins` | 纯 Go 治理底座自测、4 crate Rust 单测、构建脚本单测、前端治理契约单测、TS 属性测试与应用插件离线单测 |
 | `verify-fast` | `verify-static` → `verify-unit` | 提交前本机快速闭环：全部静态门禁 + 全部单元与属性测试 |
 | `verify-ui-fast` | `atom-ui-light` → `atom-ui-property` | 自隔离会话内轻量界面直连 + 固定种子 UI 状态机探索 |
 | `verify-e2e` | `atom-ui-light` → `atom-desktop-silent` | 自隔离会话内轻量界面直连 + 真实静默桌面双档实机验证 |
-| `verify-placeholders` | `atom-verify-functional` → `atom-verify-data-migration` → `atom-verify-build-cache` → `atom-verify-path-centralization` → `atom-verify-visual-tokens` | 按仓保留的可运行定制占位清单 |
+| `verify-placeholders` | `--parallel`：`atom-verify-functional` / `atom-verify-data-migration` / `atom-verify-build-cache` / `atom-verify-path-centralization` / `atom-verify-visual-tokens` | 按仓保留的可运行定制占位清单 |
 | `verify-instances` | `cmd/ci-route`（默认路由至云端 CI） | 默认接管/触发云端 CI 全量真机实例验收 |
 | `verify-instances-local` | `atom-verify-isolation` → `atom-verify-testdata` → `atom-verify-repro-build` → `atom-verify-benchmark` → `verify-placeholders` → `atom-app-isolation` → `atom-app-testdata` → `verify-ui-fast` → `atom-desktop-silent` | 本机兜底与 Windows 云端 CI 在 `package` 之后实际执行的底座 + 应用全链路实机验收 |
 | `verify-all` | `cmd/ci-route`（默认路由至云端 CI） | 默认接管/触发云端 CI 整仓全量验收 |
@@ -38,4 +38,4 @@
 go -C .dev-tools run ./cmd/run-actions --root .. atom-test-app-plugins
 ```
 
-<!-- edm-dep: eucli-run.json @ 3884c38ac3bd -->
+<!-- edm-dep: eucli-run.json @ 0f371886014e -->
