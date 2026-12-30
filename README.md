@@ -30,7 +30,7 @@ Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 +
 | 工具 / 模块 | 干嘛的 | 什么时候翻阅 |
 | --- | --- | --- |
 | [共享支撑底座 (`common/`)](.dev-tools/common/README.md) | 纯标准库 Go 公共底座（`toolutil`/`localinst`/`testdatagen`/`ciroute`/`actionrunner`/`preview`）与原生 CDP/桌面支撑（`node-cdp/`、`node-desktop/`） | 维护或新增验证原子、造数主题与界面自动化脚本时 |
-| [跨平台动作执行器 (`run-actions`)](.dev-tools/cmd/run-actions/README.md) | 读取 `eucli-run.json` 顺序编排薄封装动作，防循环调用并透传退出码 | 本地或云端 CI 触发组合验证动作时 |
+| [跨平台动作执行器 (`run-actions`)](.dev-tools/cmd/run-actions/README.md) | 读取 `eucli-run.json` 顺序或有界并发编排薄封装动作，防循环调用并透传退出码 | 本地或云端 CI 触发组合验证动作时 |
 | [云端 CI 路由器 (`ci-route`)](.dev-tools/cmd/ci-route/README.md) | 重型验证默认云端 CI 路由器（自动接管/触发云端，保留 `*-local` 本机兜底） | 理解或排查 `verify-all` / `verify-instances` 路由行为时 |
 | [底座测试数据 CLI (`cmd/eucli-testdata`)](.dev-tools/cmd/eucli-testdata/README.md) | `eucli-test-base@0.8.0` 纯标准库 Go 确定性造数引擎命令行 | 了解纯 Go 造数契约与底座自检时 |
 | [应用测试数据生成器 (`eucli-testdata/`)](.dev-tools/eucli-testdata/README.md) | `quick-bar` 零依赖 Node ESM 客户端造数器：覆盖 `showcase` / `minimal` / `stress` / `faults` 与 5 颗业务主题原子 | 需要铺设可复现按钮注册与偏好测试数据时 |
@@ -80,4 +80,4 @@ Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 +
 - **默认方式（云端发布）**：手动触发 `.github/workflows/release.yml`（依托 `eucli-projects/fast-window-release-workflows`，零外部私有 CLI 依赖）。预演执行 `gh workflow run release.yml -f dry_run=true`，正式发布执行 `gh workflow run release.yml`；成品会发布到本仓 GitHub Releases，并自动更新 `eucli-projects/fast-window-plugins-download` 的 `catalog.json`（组织公开仓自动继承 `INDEX_REPO_TOKEN`）。
 - **可选方式（本地发布）**：仅在明确要求本地执行时，先运行 `pnpm run build:app:package` 产出原始成品包，再使用同一套零依赖 Layer-2 `eucli-projects/fast-window-release-workflows` 引擎执行 `node <fast-window-release-workflows>/bin/fw-release.mjs app --core <release-workflows> --repo . --app-dir . --raw-zip <zip> --dry-run`（移除 `--dry-run` 为正式执行），不使用已退役的旧版外部发布 CLI。
 
-<!-- edm-dep: eucli-run.json @ 3884c38ac3bd -->
+<!-- edm-dep: eucli-run.json @ 1f4347ec9ed1 -->
