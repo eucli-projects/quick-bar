@@ -89,7 +89,8 @@ pnpm run test:property
 
 封装动作映射一览（真实契约以 `eucli-run.json` 为准）：
 
-- `verify-static`（`--parallel` 有界并发）：`atom-static-lint`、`atom-app-lint`、`atom-secret-scan`、`atom-doc-check`、`atom-verify-ssot`、`atom-verify-lint-baseline`、`atom-verify-timeout-baseline`、`atom-test-system`、`atom-version-check`；
+- `verify-static-readonly`（`--parallel` 有界并发）：`atom-static-lint`、`atom-secret-scan`、`atom-doc-check`、`atom-verify-ssot`、`atom-verify-lint-baseline`、`atom-verify-timeout-baseline`、`atom-test-system`、`atom-version-check`；
+- `verify-static`：`verify-static-readonly` → `atom-app-lint`；
 - `verify-unit`：`atom-test-devtools` → `atom-test-rust` → `atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-app-plugins`；
 - `verify-fast`：`verify-static` → `verify-unit`；
 - `verify-ui-fast`：`atom-ui-light` → `atom-ui-property`；
@@ -131,4 +132,4 @@ gh run watch --interval 30 --exit-status
 
 <!-- edm-dep: package.json @ 3884c38ac3bd -->
 <!-- edm-dep: fw-app.json @ 39405ecb91f9 -->
-<!-- edm-dep: eucli-run.json @ 0f371886014e -->
+<!-- edm-dep: eucli-run.json @ 1f4347ec9ed1 -->
