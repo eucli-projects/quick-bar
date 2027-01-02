@@ -2,7 +2,7 @@
 
 # general-verification-tools：应用栈与原生 CDP 验证插件
 
-本目录存放 `quick-bar` 专属的插件式验证原子（与 `.dev-tools/cmd/` 中的纯 Go `eucli-test-base@0.8.0` 通用底座互补）。每个子目录都是一颗独立「验证原子」，拥有独立入口、离线自测与说明，共享底座统一收口在 [`.dev-tools/common/`](../common/README.md)，不进入产品源码。
+本目录存放 `quick-bar` 专属的插件式验证原子（与 `.dev-tools/cmd/` 中的纯 Go `eucli-test-base` 通用底座互补，模板版本印记见根目录 `eucli-templates.json`）。每个子目录都是一颗独立「验证原子」，拥有独立入口、离线自测与说明，共享底座统一收口在 [`.dev-tools/common/`](../common/README.md)，不进入产品源码。
 
 ## 插件原子清单
 
@@ -21,7 +21,7 @@
 
 | 封装 | 编排动作 | 用途 |
 | --- | --- | --- |
-| `verify-static-readonly` | `--parallel`：`atom-static-lint` / `atom-secret-scan` / `atom-doc-check` / `atom-verify-ssot` / `atom-verify-lint-baseline` / `atom-verify-timeout-baseline` / `atom-test-system` / `atom-version-check` | 只读静态门禁有界并发组（Go 静态门禁、密钥扫描、文档一跳门禁、多栈配置/超时/SSOT 基线、测试体系元自检与版本一致性） |
+| `verify-static-readonly` | `--parallel`：`atom-static-lint` / `atom-secret-scan` / `atom-doc-check` / `atom-verify-ssot` / `atom-verify-lint-baseline` / `atom-verify-timeout-baseline` / `atom-verify-testdata-static` / `atom-test-system` / `atom-version-check` | 只读静态门禁有界并发组（Go 静态门禁、密钥扫描、文档一跳门禁、多栈配置/超时/SSOT/造数基线、测试体系元自检与版本一致性） |
 | `verify-static` | `verify-static-readonly` → `atom-app-lint` | 全栈静态门禁：先并发跑完只读门禁，再串行执行含临时占位清理的前端/Rust 检查 |
 | `verify-unit` | `atom-test-devtools` → `atom-test-rust` → `atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-app-plugins` | 纯 Go 治理底座自测、4 crate Rust 单测、构建脚本单测、前端治理契约单测、TS 属性测试与应用插件离线单测 |
 | `verify-fast` | `verify-static` → `verify-unit` | 提交前本机快速闭环：全部静态门禁 + 全部单元与属性测试 |

@@ -1,6 +1,6 @@
 # Quick Bar
 
-Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 + React/Vite 架构，无独立后台进程），对齐 `eucli-repo-base@0.1.0` 与 `eucli-test-base@0.8.0` 纯标准库 Go 治理底座。
+Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 + React/Vite 架构，无独立后台进程），对齐 `eucli-repo-base` 与 `eucli-test-base` 纯标准库 Go 治理底座（版本印记以 `eucli-templates.json` 为准）。
 
 **职责边界**
 - 负责：通过 Windows 统一取词路线读取外部软件有效选区，按快捷键或选区自动时机在附近弹出轻量能力按钮条，触发已注册能力并在独立结果窗中展示结果。
@@ -10,7 +10,7 @@ Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 +
 
 - **本地看桌面效果 / 目检**：用 [dev-preview](.dev-tools/dev-preview/README.md) 一键拉起隔离桌面实例（默认灌入 `showcase` 预设，静默模式自动禁用选区钩子与全局快捷键），不散装起进程。
 - **造客户端测试数据**：优先用 [eucli-testdata（应用主题）](.dev-tools/eucli-testdata/README.md)（4 套预设 + 5 颗业务主题原子），缺场景往生成器里补，不手拼假配置。
-- **改动验收**：统一经 [run-actions](.dev-tools/cmd/run-actions/README.md) 驱动 `eucli-run.json` 动作（轻检跑本机 `verify-static` / `verify-unit` / `verify-fast`，重型真机 `verify-instances` / `verify-all` 默认经 [ci-route](.dev-tools/cmd/ci-route/README.md) 走云端 CI）。
+- **改动验收与云端日志复盘**：统一经 [run-actions](.dev-tools/cmd/run-actions/README.md) 驱动 `eucli-run.json` 动作（轻检跑本机 `verify-static` / `verify-unit` / `verify-fast`，重型真机 `verify-instances` / `verify-all` 默认经 [ci-route](.dev-tools/cmd/ci-route/README.md) 走云端 CI 并自动归档当次日志；可用 `ci-logs-sync` / [ci-logs](.dev-tools/cmd/ci-logs/README.md) 增量补拉最近 100 次云端测试与发版日志）。
 
 ## 完整总目录
 
@@ -29,14 +29,15 @@ Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 +
 
 | 工具 / 模块 | 干嘛的 | 什么时候翻阅 |
 | --- | --- | --- |
-| [共享支撑底座 (`common/`)](.dev-tools/common/README.md) | 纯标准库 Go 公共底座（`toolutil`/`localinst`/`testdatagen`/`ciroute`/`actionrunner`/`preview`）与原生 CDP/桌面支撑（`node-cdp/`、`node-desktop/`） | 维护或新增验证原子、造数主题与界面自动化脚本时 |
+| [共享支撑底座 (`common/`)](.dev-tools/common/README.md) | 纯标准库 Go 公共底座（`toolutil`/`localinst`/`testdatagen`/`ciroute`/`cilogs`/`actionrunner`/`preview`）与原生 CDP/桌面支撑（`node-cdp/`、`node-desktop/`） | 维护或新增验证原子、造数主题与界面自动化脚本时 |
 | [跨平台动作执行器 (`run-actions`)](.dev-tools/cmd/run-actions/README.md) | 读取 `eucli-run.json` 顺序或有界并发编排薄封装动作，防循环调用并透传退出码 | 本地或云端 CI 触发组合验证动作时 |
-| [云端 CI 路由器 (`ci-route`)](.dev-tools/cmd/ci-route/README.md) | 重型验证默认云端 CI 路由器（自动接管/触发云端，保留 `*-local` 本机兜底） | 理解或排查 `verify-all` / `verify-instances` 路由行为时 |
-| [底座测试数据 CLI (`cmd/eucli-testdata`)](.dev-tools/cmd/eucli-testdata/README.md) | `eucli-test-base@0.8.0` 纯标准库 Go 确定性造数引擎命令行 | 了解纯 Go 造数契约与底座自检时 |
+| [云端 CI 路由器 (`ci-route`)](.dev-tools/cmd/ci-route/README.md) | 重型验证默认云端 CI 路由器（自动接管/触发云端、跑完自动归档日志，保留 `*-local` 本机兜底） | 理解或排查 `verify-all` / `verify-instances` 路由行为时 |
+| [云端日志滚动档案 (`ci-logs`)](.dev-tools/cmd/ci-logs/README.md) | 增量拉取最近 100 次云端测试与发版完整日志、作业耗时与汇总索引，自适应单仓/多分支空间落点并自带局部忽略 | 定期复盘云端耗时瓶颈、偶发抖动与历史失败根因时 |
+| [底座测试数据 CLI (`cmd/eucli-testdata`)](.dev-tools/cmd/eucli-testdata/README.md) | `eucli-test-base` 纯标准库 Go 确定性造数引擎命令行（推荐日常开发与排障参考） | 了解纯 Go 造数契约与底座自检时 |
 | [应用测试数据生成器 (`eucli-testdata/`)](.dev-tools/eucli-testdata/README.md) | `quick-bar` 零依赖 Node ESM 客户端造数器：覆盖 `showcase` / `minimal` / `stress` / `faults` 与 5 颗业务主题原子 | 需要铺设可复现按钮注册与偏好测试数据时 |
 | [本地隔离预览启动器 (`dev-preview`)](.dev-tools/dev-preview/README.md) | 本地隔离桌面预览启动器：按需构建、自动灌数、分配 CDP 端口、支持静默模式与控制通道优雅关闭 | 一键拉起本地隔离桌面预览或界面目检时 |
 
-### 三、基础底座验证原子（`eucli-test-base@0.8.0` 纯标准库 Go）
+### 三、基础底座验证原子（`eucli-test-base` 纯标准库 Go，版本见 `eucli-templates.json`）
 
 | 验证原子 | 干嘛的 | 覆盖边界 |
 | --- | --- | --- |
@@ -48,7 +49,7 @@ Fast Window v5 应用体系的划词快捷工具条桌面应用（纯 Tauri v2 +
 | [verify-timeout-baseline](.dev-tools/cmd/verify-timeout-baseline/README.md) | 防硬编码超时反模式基线与定制引导原子 | 全仓扫描非测试 Go 与 JS/TS（含 `.mjs`）裸写硬编码超时字面量（`AP-01`） |
 | [verify-test-system](.dev-tools/cmd/verify-test-system/README.md) | 测试体系合规元自检原子 | 全量技术栈无关硬规范（`SIZE-01`、`ISO-01/02/03`、`TPL-01`、`CI-01/02`、`GIT-01/02`、`.golangci.yml`/密钥/文档树与确定性约束） |
 | [verify-isolation](.dev-tools/cmd/verify-isolation/README.md) | 底座自隔离与进程树自检原子 | 并发隔离、目录锁与端口冲突拒绝、参数优先级、孙进程树清零与工作区零污染 |
-| [verify-testdata](.dev-tools/cmd/verify-testdata/README.md) | 底座造数契约自检原子 | 确定性字节指纹、`--append` 防重保旧、受保护路径守卫与 `clean` 安全回收 |
+| [verify-testdata](.dev-tools/cmd/verify-testdata/README.md) | 底座造数基线与端到端验收原子 | `--static` 只读目录校验与模板基线提示接入 `verify-static-readonly`，全套确定性字节指纹、`--append` 防重保旧、受保护路径守卫与 `clean` 安全回收接入 `verify-instances-local` |
 | [verify-repro-build](.dev-tools/cmd/verify-repro-build/README.md) | 可复现构建验收原子 | 双目录独立缓存逐字节 SHA-256 可复现构建验收与工作区零污染 |
 | [verify-benchmark](.dev-tools/cmd/verify-benchmark/README.md) | 性能基准与基线回归原子 | 预热 + 多轮采样中位数/P95 绝对耗时阈值与基线 JSON 回归退化门禁 |
 

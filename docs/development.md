@@ -2,7 +2,7 @@
 
 # 开发、构建与测试
 
-本应用采用纯 Tauri v2（Rust）+ React/Vite（pnpm）架构，无独立 sidecar；通用治理与验证底座对齐 `eucli-repo-base@0.1.0` + `eucli-test-base@0.8.0`（纯标准库 Go 模块 `.dev-tools`）。完整脚本清单以 `package.json` 为准，应用声明以 `fw-app.json` 为准。
+本应用采用纯 Tauri v2（Rust）+ React/Vite（pnpm）架构，无独立 sidecar；通用治理与验证底座对齐 `eucli-repo-base` + `eucli-test-base`（纯标准库 Go 模块 `.dev-tools`，模板版本印记见 `eucli-templates.json`）。完整脚本清单以 `package.json` 为准，应用声明以 `fw-app.json` 为准。
 
 如需自定义输出目录或多实例并行调试，先看 [dev/README.md](../dev/README.md) 与 [launch/README.md](../launch/README.md)。
 
@@ -85,11 +85,12 @@ pnpm run test:property
 | `go -C .dev-tools run ./cmd/run-actions --root .. verify-all-local` | 本机兜底：整仓全量验收（`verify-static` → `verify-unit` → `verify-instances-local`） |
 | `go -C .dev-tools run ./cmd/run-actions --root .. ci-status` | 查看最近 5 次云端 CI 运行状态（`gh run list --limit 5`） |
 | `go -C .dev-tools run ./cmd/run-actions --root .. ci-watch` | 以 30 秒轮询跟踪云端 CI 并透传退出码（`gh run watch --interval 30 --exit-status`） |
+| `go -C .dev-tools run ./cmd/run-actions --root .. ci-logs-sync` | 增量同步最近 100 次云端测试与发版运行日志至本机滚动档案（多分支空间落外层 `runtime/ci-logs/`） |
 | `eucli-run run quick-bar testdata-list` | 查看客户端测试数据生成器预设与主题清单 |
 
 封装动作映射一览（真实契约以 `eucli-run.json` 为准）：
 
-- `verify-static-readonly`（`--parallel` 有界并发）：`atom-static-lint`、`atom-secret-scan`、`atom-doc-check`、`atom-verify-ssot`、`atom-verify-lint-baseline`、`atom-verify-timeout-baseline`、`atom-test-system`、`atom-version-check`；
+- `verify-static-readonly`（`--parallel` 有界并发）：`atom-static-lint`、`atom-secret-scan`、`atom-doc-check`、`atom-verify-ssot`、`atom-verify-lint-baseline`、`atom-verify-timeout-baseline`、`atom-verify-testdata-static`、`atom-test-system`、`atom-version-check`；
 - `verify-static`：`verify-static-readonly` → `atom-app-lint`；
 - `verify-unit`：`atom-test-devtools` → `atom-test-rust` → `atom-test-build` → `atom-test-unit` → `atom-test-property` → `atom-test-app-plugins`；
 - `verify-fast`：`verify-static` → `verify-unit`；
@@ -104,7 +105,8 @@ pnpm run test:property
 本地隔离预览启动器说明见 [.dev-tools/dev-preview/README.md](../.dev-tools/dev-preview/README.md)，
 客户端测试数据生成器的目录与预设说明见 [.dev-tools/eucli-testdata/README.md](../.dev-tools/eucli-testdata/README.md)，
 端到端验证链路见 [verify-app-testdata/README.md](../.dev-tools/general-verification-tools/verify-app-testdata/README.md)，
-默认云端 CI 路由与防递归守卫说明见 [cmd/ci-route/README.md](../.dev-tools/cmd/ci-route/README.md)。
+默认云端 CI 路由与防递归守卫说明见 [cmd/ci-route/README.md](../.dev-tools/cmd/ci-route/README.md)，
+云端运行日志 100 次滚动归档工具说明见 [cmd/ci-logs/README.md](../.dev-tools/cmd/ci-logs/README.md)。
 
 工具细节与读写范围见 [.dev-tools/general-verification-tools/README.md](../.dev-tools/general-verification-tools/README.md)。
 
