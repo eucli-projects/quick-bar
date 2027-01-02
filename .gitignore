@@ -29,6 +29,7 @@ pnpm-debug.log*
 .vite-temp/
 .vitest-cache/
 .cache/
+.ci-logs/
 
 # ---------- 环境变量与凭据 ----------
 .env
